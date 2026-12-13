@@ -2,6 +2,9 @@ package com.fitquest.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,7 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.HealthConnectClient
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,6 +49,8 @@ import com.fitquest.game.EquipSlot
 import com.fitquest.game.GameData
 import com.fitquest.game.GameRules
 import com.fitquest.game.GameState
+import com.fitquest.game.QuestState
+import com.fitquest.game.Quests
 import com.fitquest.game.Skill
 import com.fitquest.game.SkillCategory
 import com.fitquest.game.Summary
@@ -63,18 +71,31 @@ fun MainScreen(
 
     status.welcomeBack?.let { WelcomeBackDialog(it, onDismiss = { vm.dismissWelcomeBack() }) }
 
+    val layoutDirection = LocalLayoutDirection.current
     Scaffold(
         topBar = {
-            TabRow(selectedTabIndex = tab) {
-                MainTab.entries.forEachIndexed { i, t ->
-                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t.label) })
+            // The app draws edge-to-edge. The tab row doesn't pad for the status bar itself, so the
+            // surface fills in behind the clock/battery area and the tabs start below it.
+            Surface(color = TabRowDefaults.primaryContainerColor) {
+                TabRow(selectedTabIndex = tab, modifier = Modifier.statusBarsPadding()) {
+                    MainTab.entries.forEachIndexed { i, t ->
+                        Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t.label) })
+                    }
                 }
             }
         },
     ) { padding ->
+        // Scaffold's padding = tab row height on top, navigation bar (gesture or 3-button) on the
+        // bottom, and any side cutouts. Applying it as contentPadding lets the list scroll behind the
+        // translucent nav bar while the last items can still scroll up to where they're tappable.
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = padding.calculateStartPadding(layoutDirection) + 16.dp,
+                top = padding.calculateTopPadding() + 16.dp,
+                end = padding.calculateEndPadding(layoutDirection) + 16.dp,
+                bottom = padding.calculateBottomPadding() + 16.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (status.healthSdkStatus != HealthConnectClient.SDK_AVAILABLE) {
@@ -97,6 +118,8 @@ fun MainScreen(
 // ============================================================================ World
 
 private fun LazyListScope.worldTab(game: GameState, status: UiStatus, vm: MainViewModel) {
+    game.quest?.let { qs -> item(key = "quest") { QuestCard(game, qs) } }
+
     if (!game.isTravelling) {
         item { SectionTitle("At ${game.location.name}") }
         item {
@@ -242,6 +265,31 @@ private fun StyleChips(game: GameState, vm: MainViewModel) {
                     onClick = { vm.setCombatStyle(style) },
                     label = { Text("${style.displayName} (${style.trains.displayName})") },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuestCard(game: GameState, qs: QuestState) {
+    val quest = Quests.all[qs.questId] ?: return
+    val step = quest.steps.getOrNull(qs.stepIndex) ?: return
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Quest: ${quest.name}", style = MaterialTheme.typography.titleSmall)
+            Text(quest.description, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp))
+            if (quest.steps.size > 1) {
+                Text("Step ${qs.stepIndex + 1} of ${quest.steps.size}", style = MaterialTheme.typography.labelSmall)
+            }
+            Text("→ " + Quests.progressText(game, step, qs.counters))
+            val r = quest.reward
+            val rewards = buildList {
+                if (r.coins > 0) add(formatCoins(r.coins))
+                r.items.forEach { (id, qty) -> add("$qty ${GameData.itemName(id)}") }
+                r.xp.forEach { (skill, xp) -> add("${xp.toInt()} ${skill.displayName} xp") }
+            }
+            if (rewards.isNotEmpty()) {
+                Text("Reward: " + rewards.joinToString(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
             }
         }
     }

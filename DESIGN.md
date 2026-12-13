@@ -627,26 +627,35 @@ The player can queue jobs, for example "Mine 100 copper → Smelt all bronze →
 
 ## 15. Tutorial quests (v1)
 
-A short chain that teaches the core loop. Each step finishes on its own when the condition is met.
+A short chain that teaches the core loop. Steps finish on their own when their condition is met.
+Each completed quest starts the next one.
 
-| # | Quest | Complete when | Teaches |
-|---|---|---|---|
-| 1 | Getting Started | Health Connect access granted, first sync done | Setup |
-| 2 | Off the Beaten Path | Arrive at Brindle Hollow (~0.5 mi) | Travel, Agility |
-| 3 | Rock Solid | Mine 10 copper ore and 10 tin ore | Gathering, auto activity |
-| 4 | Fire It Up | Cut logs, then cook 5 shrimp on a campfire | Processing anywhere |
-| 5 | Pest Control | Defeat 5 giant rats | Combat, styles, food |
-| 6 | Safe Keeping | Deposit items in the Ashford bank | Inventory limits, bank |
-| 7 | Plan Ahead | Queue "smelt bronze bars" behind another job | Job queue |
-| 8 | **Hot Metal** | Smith a **bronze pickaxe and bronze axe** at the Ashford anvil | Smelting, smithing, stations |
+| # | Quest | Complete when | Reward | Teaches |
+|---|---|---|---|---|
+| 1 | Getting Started | Health Connect linked and the first sync done | 10 shrimp, 25 coins | Setup |
+| 2 | Off the Beaten Path | Arrive at Brindle Hollow (~0.5 mi) | 50 Agility XP | Travel, Agility |
+| 3 | Rock Solid | Gain 10 copper ore and 10 tin ore | 10 raw shrimp | Gathering, auto activity |
+| 4 | Fire It Up | Gain 5 scrapwood logs, then cook 5 shrimp | 50 Cooking XP | Campfire processing |
+| 5 | Pest Control | Defeat 5 giant rats | Scrapwood shortbow, 50 bronze arrows, 50 coins | Combat, styles, food |
+| 6 | Safe Keeping | Return to Ashford, then deposit anything | 100 coins | Inventory limits, bank |
+| 7 | Plan Ahead | Have 2 jobs queued | 50 Smithing XP | Job queue |
+| 8 | **Hot Metal** | Smith a **bronze pickaxe and bronze axe** | 200 coins, 100 Smithing XP | Smelting, smithing, failure/scrap |
 
-- The player **starts with wooden tools**: a wooden pickaxe, axe and sword, plus a fishing net.
-  Wooden tools can only work tier-1 resources (copper, tin, normal trees, shrimp, rats).
-- The tutorial **ends with smithing bronze tools**, the player's first real upgrade. Ashford needs a
-  furnace and an anvil.
-- Rewards along the way: starter supplies (food, arrows, a shortbow) and small XP awards.
-- The quest system should be data-driven: steps, conditions and rewards. Later questlines and unique
-  gear rewards then need only new data.
+**Starting state and rules**
+
+- The player starts with wooden tools: a wooden pickaxe, axe and sword.
+
+**Implementation**
+
+- Quests are data (`Quests.kt`). Each quest has steps, each step has one condition, and each quest
+  has a reward and a pointer to the next quest.
+- **Conditions:**
+  - State checks: `HealthLinked`, `AtLocation`, `BankNotEmpty`, `QueueSize`.
+  - Counters, which only count what happens while that step is active: `Gain` (items) and
+    `Defeat` (kills).
+- **Rewards** never count toward the next quest.
+- **Later questlines** (including town improvements, section 5.4) only need new data. Adding a
+  condition type means adding one `when` branch.
 
 ---
 

@@ -53,7 +53,13 @@ data class GameState(
     /** A home move in progress (locked trip). */
     val move: Move? = null,
 
+    // ---- quests
+    val quest: QuestState? = QuestState(Quests.FIRST),
+    val completedQuests: Set<String> = emptySet(),
+
     // ---- health sync bookkeeping
+    /** True once Health Connect access was granted and a sync ran. */
+    val healthLinked: Boolean = false,
     /** Health totals already credited, keyed by ISO local date. Lets late-syncing watch data still count. */
     val ledger: Map<String, DayLedger> = emptyMap(),
     /** Health Connect exercise-session ids already converted to travel. */

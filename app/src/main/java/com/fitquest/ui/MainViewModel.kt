@@ -124,8 +124,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Apply a player action, then let quests react (e.g. "deposit something", "queue two jobs"). */
     private fun edit(transform: (GameState) -> GameState) = viewModelScope.launch {
-        store.updateData { transform(it) }
+        var events: List<GameEvent> = emptyList()
+        store.updateData { state ->
+            engine.progressQuests(transform(state), emptyList(), System.currentTimeMillis())
+                .also { events = it.events }.state
+        }
+        if (events.isNotEmpty()) _status.update { it.copy(recentEvents = (events + it.recentEvents).take(30)) }
     }
 
     private suspend fun loadClaimableCardio(): List<CardioSession> {

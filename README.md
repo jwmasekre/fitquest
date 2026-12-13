@@ -61,6 +61,8 @@ read from Health Connect powers the game. The full design is in **DESIGN.md**.
   - Moving home is a locked trip, and it can be cancelled for a refund.
   - Structures wear as you put in effort and can be repaired.
   - Your home is your respawn point.
+- **Tutorial quests.** Eight data-driven quests take you from wooden tools to smithing bronze tools.
+  The active quest shows its progress at the top of the World tab.
 - **Welcome-back summary.** It appears after 8 or more hours away and covers calories, distance,
   arrivals, XP, levels and items (including dropped ones).
 - **Background sync** runs every 15 minutes and sends notifications for level-ups, arrivals,
@@ -68,7 +70,7 @@ read from Health Connect powers the game. The full design is in **DESIGN.md**.
 
 ## Not yet implemented
 
-- Farming, Alchemy, Enchanting, potions, town improvements, tutorial quests and weekly goals.
+- Farming, Alchemy, Enchanting, potions, town improvements and weekly goals.
 
 ## Project layout
 

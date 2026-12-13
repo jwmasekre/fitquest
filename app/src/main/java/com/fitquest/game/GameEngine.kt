@@ -59,7 +59,7 @@ class GameEngine(private val rng: Random = Random.Default) {
         }
 
         if (!s.isTravelling && budget > 0.0) s = spend(s, budget, nowMs, events)
-        return EngineResult(s, events)
+        return progressQuests(s, events, nowMs)
     }
 
     /** Logged stationary cardio converted to travel distance. Only valid while travelling. */
@@ -238,6 +238,39 @@ class GameEngine(private val rng: Random = Random.Default) {
         return tearDown(state, place, def.group, nowMs, mutableListOf())
     }
 
+    // ---- quests
+
+    /**
+     * Count these events toward the active quest step, then complete as many steps as are now met
+     * (state-based steps can already be true). Completing a quest grants its reward and starts the next.
+     * Returns the incoming events plus any QuestComplete events. Call after syncs and player actions.
+     */
+    fun progressQuests(state: GameState, incoming: List<GameEvent>, nowMs: Long): EngineResult {
+        val events = incoming.toMutableList()
+        var s = state
+        var fresh = incoming // events only count toward the step that was active when they happened
+        repeat(16) {
+            val qs = s.quest ?: return EngineResult(s, events)
+            val quest = Quests.all[qs.questId] ?: return EngineResult(s.copy(quest = null), events)
+            val step = quest.steps.getOrNull(qs.stepIndex) ?: return EngineResult(s.copy(quest = null), events)
+            val counters = Quests.tally(step.condition, qs.counters, fresh)
+            fresh = emptyList()
+            if (!Quests.isMet(s, step.condition, counters)) {
+                return EngineResult(s.copy(quest = qs.copy(counters = counters)), events)
+            }
+            if (qs.stepIndex + 1 < quest.steps.size) {
+                s = s.copy(quest = QuestState(quest.id, qs.stepIndex + 1))
+            } else {
+                s = s.copy(quest = quest.next?.let { QuestState(it) }, completedQuests = s.completedQuests + quest.id)
+                s = s.copy(coins = s.coins + quest.reward.coins)
+                quest.reward.xp.forEach { (skill, xp) -> s = addXp(s, skill, xp, events) }
+                s = addItems(s, quest.reward.items, nowMs, events)
+                events += GameEvent.QuestComplete(quest.id)
+            }
+        }
+        return EngineResult(s, events)
+    }
+
     // ---- welcome back
 
     /**
@@ -342,6 +375,7 @@ class GameEngine(private val rng: Random = Random.Default) {
         )
         s = addXp(s, GameRules.trainedSkill(s, a), used * GameRules.gearMultiplier(s, a), events)
         s = addXp(s, Skill.HEALTH, r.damageTaken * Balance.HEALTH_PER_DAMAGE_TAKEN, events, cascade = false)
+        if (r.kills > 0) events += GameEvent.Kills(enemy.id, r.kills)
         s = addItems(s, r.drops, nowMs, events)
         if (jobIndex != null) s = advanceJob(s, jobIndex, r.kills, events)
         if (r.defeated) s = defeat(s, enemy, events)

@@ -56,6 +56,8 @@ class Notifier(private val context: Context) {
         is GameEvent.BuildingComplete -> 6_000 + Math.floorMod(event.buildingId.hashCode(), 1_000)
         is GameEvent.StructureRuined -> 7_000 + Math.floorMod(event.buildingId.hashCode(), 1_000)
         is GameEvent.HomeMoved -> 8_000
+        is GameEvent.Kills -> 9_000
+        is GameEvent.QuestComplete -> 10_000
     }
 
     companion object {

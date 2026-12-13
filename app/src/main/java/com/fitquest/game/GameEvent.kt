@@ -65,6 +65,20 @@ sealed interface GameEvent {
         override val notify get() = true
     }
 
+    data class Kills(val enemyId: String, val count: Long) : GameEvent {
+        private val name get() = GameData.enemies[enemyId]?.name ?: enemyId
+        override val title get() = "Defeated $count × $name"
+        override val body get() = title
+        override val notify get() = false
+    }
+
+    data class QuestComplete(val questId: String) : GameEvent {
+        private val name get() = Quests.all[questId]?.name ?: questId
+        override val title get() = "Quest complete: $name"
+        override val body get() = Quests.all[questId]?.next?.let { "New quest: ${Quests.all[it]?.name}" } ?: "Rewards collected."
+        override val notify get() = true
+    }
+
     data class JobComplete(val activityId: String) : GameEvent {
         private val name get() = GameData.activities[activityId]?.name ?: activityId
         override val title get() = "Job complete: $name"

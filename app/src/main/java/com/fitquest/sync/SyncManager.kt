@@ -59,7 +59,7 @@ class SyncManager(context: Context) {
             val pruned = ledger.filterKeys { it >= keepFrom } // ISO dates sort lexically
 
             val result = engine.applyEnergy(
-                state.copy(ledger = pruned, lastSyncEpochMs = now.toEpochMilli()),
+                state.copy(ledger = pruned, lastSyncEpochMs = now.toEpochMilli(), healthLinked = true),
                 totalKcal = dTotal,
                 activeKcal = dActive,
                 distanceM = dDist,

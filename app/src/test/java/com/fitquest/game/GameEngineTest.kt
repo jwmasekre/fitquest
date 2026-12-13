@@ -506,3 +506,90 @@ class ConstructionTest {
         assertEquals("millbrook", s.locationId)
     }
 }
+
+class QuestTest {
+    private val engine = GameEngine(Random(5))
+
+    private fun questAt(id: String, location: String, counters: Map<String, Long> = emptyMap()) =
+        GameState(locationId = location, quest = QuestState(id, counters = counters), lastOpenedEpochMs = NOW)
+
+    @Test fun everyQuestReferenceResolves() {
+        Quests.all.values.forEach { q ->
+            q.next?.let { assertNotNull("${q.id} -> unknown next $it", Quests.all[it]) }
+            q.reward.items.keys.forEach { assertNotNull("${q.id} rewards unknown $it", GameData.items[it]) }
+            q.steps.forEach { step ->
+                when (val c = step.condition) {
+                    is QuestCondition.AtLocation -> assertNotNull(GameData.locations[c.locationId])
+                    is QuestCondition.Gain -> c.items.keys.forEach { assertNotNull("${q.id} needs unknown $it", GameData.items[it]) }
+                    is QuestCondition.Defeat -> assertNotNull(GameData.enemies[c.enemyId])
+                    else -> Unit
+                }
+            }
+        }
+        assertEquals(Quests.FIRST, GameState().quest?.questId)
+    }
+
+    @Test fun linkingHealthCompletesTheFirstQuestAndStartsTheNext() {
+        val s0 = GameState(healthLinked = true)
+        val r = engine.progressQuests(s0, emptyList(), NOW)
+        assertTrue(r.events.any { it is GameEvent.QuestComplete })
+        assertEquals("off_the_beaten_path", r.state.quest?.questId)
+        assertEquals(10L, r.state.countOf("shrimp"))
+        assertEquals(25L, r.state.coins)
+    }
+
+    @Test fun arrivingCompletesTheTravelQuest() {
+        val s = engine.progressQuests(questAt("off_the_beaten_path", "brindle_hollow"), emptyList(), NOW).state
+        assertEquals("rock_solid", s.quest?.questId)
+        assertEquals(50.0, s.xpOf(Skill.AGILITY), 1e-9)
+    }
+
+    @Test fun gatheringCountsTowardGainSteps() {
+        var s = questAt("rock_solid", "brindle_hollow").copy(selectedActivityId = "copper_rock")
+        s = engine.applyEnergy(s, 100.0, 100.0, 0.0, NOW).state // ≈13 copper
+        assertEquals("rock_solid", s.quest?.questId)
+        assertTrue(s.quest!!.counters.getValue("copper_ore") >= 10)
+
+        s = engine.applyEnergy(s.copy(selectedActivityId = "tin_rock"), 100.0, 100.0, 0.0, NOW).state
+        assertEquals("fire_it_up", s.quest?.questId)
+        assertEquals(10L, s.countOf("raw_shrimp"))
+    }
+
+    @Test fun rewardsDontCountTowardTheNextQuest() {
+        // Finishing Rock Solid hands out raw shrimp; Fire It Up's first step wants logs and its second
+        // wants cooked shrimp, so nothing should carry over.
+        val s0 = questAt("rock_solid", "brindle_hollow", mapOf("copper_ore" to 10L, "tin_ore" to 9L))
+        val r = engine.progressQuests(s0, listOf(GameEvent.ItemsGained("tin_ore", 1, ItemDestination.INVENTORY)), NOW)
+        assertEquals(QuestState("fire_it_up"), r.state.quest)
+    }
+
+    @Test fun killsCountTowardDefeatSteps() {
+        val s0 = questAt("pest_control", "brindle_hollow").copy(
+            selectedActivityId = "giant_rat", inventory = mapOf("shrimp" to 50L),
+        )
+        val s = engine.applyEnergy(s0, 300.0, 300.0, 0.0, NOW).state
+        assertEquals("safe_keeping", s.quest?.questId)
+        assertEquals(1L, s.countOf("scrapwood_shortbow"))
+        assertEquals(50L, s.countOf("bronze_arrow"))
+    }
+
+    @Test fun depositingFinishesSafeKeeping() {
+        var s = engine.progressQuests(questAt("safe_keeping", "ashford").copy(inventory = mapOf("bones" to 3L)), emptyList(), NOW).state
+        assertEquals(1, s.quest?.stepIndex) // already in Ashford
+        s = engine.progressQuests(engine.deposit(s, "bones"), emptyList(), NOW).state
+        assertEquals("plan_ahead", s.quest?.questId)
+        assertEquals(100L, s.coins)
+    }
+
+    @Test fun smithingBronzeToolsEndsTheTutorial() {
+        val s0 = questAt("hot_metal", "ashford")
+        val gained = listOf(
+            GameEvent.ItemsGained("bronze_pickaxe", 1, ItemDestination.INVENTORY),
+            GameEvent.ItemsGained("bronze_axe", 1, ItemDestination.INVENTORY),
+        )
+        val s = engine.progressQuests(s0, gained, NOW).state
+        assertNull(s.quest)
+        assertTrue("hot_metal" in s.completedQuests)
+        assertEquals(200L, s.coins)
+    }
+}

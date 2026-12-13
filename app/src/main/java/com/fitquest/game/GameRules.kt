@@ -326,13 +326,17 @@ object GameRules {
     /** Meters still to walk if the player picks this destination now (mirrors GameEngine.startTravel). */
     fun distanceTo(s: GameState, destinationId: String): Double {
         val t = s.travel ?: return if (destinationId == s.locationId) 0.0
-        else GameData.distanceMeters(s.locationId, destinationId)
+        else travelMeters(s, s.locationId, destinationId)
         return when (destinationId) {
             t.toId -> t.remainingMeters
             t.fromId -> t.progressMeters
-            else -> GameData.distanceMeters(nearestEnd(t), destinationId)
+            else -> travelMeters(s, nearestEnd(t), destinationId)
         }
     }
+
+    /** Trip length: map distance times the developer travel scale (1.0 outside testing). */
+    fun travelMeters(s: GameState, fromId: String, toId: String): Double =
+        GameData.distanceMeters(fromId, toId) * s.devTravelScale
 
     /** Re-routing mid-trip starts from whichever end you're closer to. */
     fun nearestEnd(t: Travel): String = if (t.fraction >= 0.5f) t.toId else t.fromId

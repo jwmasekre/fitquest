@@ -88,6 +88,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun travelTo(locationId: String) = edit { engine.startTravel(it, locationId) }
     fun selectActivity(activityId: String?) = edit { engine.selectActivity(it, activityId) }
     fun setCombatStyle(style: CombatStyle) = edit { engine.setCombatStyle(it, style) }
+    fun setDevTravelScale(scale: Double) = edit { engine.setDevTravelScale(it, scale) }
     fun setDefeatOption(option: DefeatOption) = edit { engine.setDefeatOption(it, option) }
     fun setAutoEatThreshold(fraction: Double) = edit { engine.setAutoEatThreshold(it, fraction) }
 

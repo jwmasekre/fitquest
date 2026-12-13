@@ -53,6 +53,10 @@ data class GameState(
     /** A home move in progress (locked trip). */
     val move: Move? = null,
 
+    // ---- developer options (debug builds only)
+    /** Multiplies every new trip's distance. 1.0 = real distances. */
+    val devTravelScale: Double = 1.0,
+
     // ---- quests
     val quest: QuestState? = QuestState(Quests.FIRST),
     val completedQuests: Set<String> = emptySet(),

@@ -33,6 +33,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,6 +48,7 @@ import com.fitquest.game.ActivityKind
 import com.fitquest.game.CombatMath
 import com.fitquest.game.CombatStyle
 import com.fitquest.game.DefeatOption
+import com.fitquest.game.Activity
 import com.fitquest.game.EquipSlot
 import com.fitquest.game.GameData
 import com.fitquest.game.GameRules
@@ -64,10 +68,12 @@ fun MainScreen(
     vm: MainViewModel,
     onRequestHealthPermissions: () -> Unit,
     onInstallHealthConnect: () -> Unit,
+    isDebug: Boolean = false,
 ) {
     val game by vm.game.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val sections = remember { Sections(mutableStateMapOf(), mutableStateMapOf()) }
 
     status.welcomeBack?.let { WelcomeBackDialog(it, onDismiss = { vm.dismissWelcomeBack() }) }
 
@@ -106,7 +112,7 @@ fun MainScreen(
             item { StatusCard(game, status.syncing, onSync = { vm.refresh() }) }
 
             when (MainTab.entries[tab]) {
-                MainTab.WORLD -> worldTab(game, status, vm)
+                MainTab.WORLD -> worldTab(game, status, vm, sections, isDebug)
                 MainTab.SKILLS -> skillsTab(game)
                 MainTab.ITEMS -> itemsTab(game, vm)
                 MainTab.QUEUE -> queueTab(game, vm)
@@ -117,48 +123,151 @@ fun MainScreen(
 
 // ============================================================================ World
 
-private fun LazyListScope.worldTab(game: GameState, status: UiStatus, vm: MainViewModel) {
+/** Which World-tab groups are expanded, and which show locked entries too. Survives tab switches. */
+private class Sections(
+    private val open: SnapshotStateMap<String, Boolean>,
+    private val all: SnapshotStateMap<String, Boolean>,
+) {
+    fun isOpen(key: String, default: Boolean): Boolean = open[key] ?: default
+    fun toggle(key: String, default: Boolean) { open[key] = !isOpen(key, default) }
+    fun showAll(key: String): Boolean = all[key] ?: false
+    fun toggleAll(key: String) { all[key] = !showAll(key) }
+}
+
+/** A tappable group header; the group's items are only added while it's open. */
+private fun LazyListScope.section(
+    key: String,
+    title: String,
+    sections: Sections,
+    defaultOpen: Boolean,
+    content: LazyListScope.() -> Unit,
+) {
+    val open = sections.isOpen(key, defaultOpen)
+    item(key = "hdr_$key") {
+        Row(
+            Modifier.fillMaxWidth().clickable { sections.toggle(key, defaultOpen) }.padding(top = 8.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(if (open) "▾" else "▸", Modifier.width(20.dp), style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleSmall)
+        }
+    }
+    if (open) content()
+}
+
+/**
+ * A group of activities. With filter = true, only what can be done right now is listed
+ * (plus builds already under way); a button reveals the rest.
+ */
+private fun LazyListScope.activityGroup(
+    key: String,
+    title: String,
+    list: List<Activity>,
+    game: GameState,
+    vm: MainViewModel,
+    sections: Sections,
+    defaultOpen: Boolean,
+    filter: Boolean,
+    header: (LazyListScope.() -> Unit)? = null,
+) {
+    if (list.isEmpty()) return
+    val available = list.filter { GameRules.blocker(game, it) == null || GameRules.projectFor(game, it) != null }
+    val showAll = !filter || sections.showAll(key)
+    section(key, "$title (${available.size}/${list.size} available)", sections, defaultOpen) {
+        header?.invoke(this)
+        items(if (showAll) list else available, key = { it.id }) { a -> ActivityRow(game, a, vm) }
+        if (filter && list.size > available.size) {
+            item(key = "all_$key") {
+                TextButton(onClick = { sections.toggleAll(key) }) {
+                    Text(if (sections.showAll(key)) "Hide unavailable" else "Show all ${list.size}, including locked")
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.worldTab(
+    game: GameState,
+    status: UiStatus,
+    vm: MainViewModel,
+    sections: Sections,
+    isDebug: Boolean,
+) {
     game.quest?.let { qs -> item(key = "quest") { QuestCard(game, qs) } }
 
     if (!game.isTravelling) {
-        item { SectionTitle("At ${game.location.name}") }
-        item {
-            val stations = GameRules.stationsHere(game).entries.joinToString { "${it.key.displayName} (q${it.value})" }
-            Text(
-                game.location.description + (if (stations.isNotEmpty()) "\nStations: $stations" else "") +
-                    (if (game.location.hasBank) "\nBank available" else ""),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        item { HomeCard(game, vm) }
-        item { StyleChips(game, vm) }
-        item { CombatSettings(game, vm) }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Auto: train lowest skill", Modifier.weight(1f))
-                if (game.selectedActivityId != null) TextButton(onClick = { vm.selectActivity(null) }) { Text("Use auto") }
+        item(key = "here") {
+            Column {
+                SectionTitle("At ${game.location.name}")
+                val stations = GameRules.stationsHere(game).entries.joinToString { "${it.key.displayName} (q${it.value})" }
+                Text(
+                    game.location.description + (if (stations.isNotEmpty()) "\nStations: $stations" else "") +
+                        (if (game.location.hasBank) "\nBank available" else ""),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (game.selectedActivityId == null) "Calories go to: your lowest skill (auto)" else "Calories go to: your selection",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (game.selectedActivityId != null) TextButton(onClick = { vm.selectActivity(null) }) { Text("Use auto") }
+                }
             }
         }
-        items(GameRules.visibleActivities(game), key = { it.id }) { a -> ActivityRow(game, a, vm) }
+        item(key = "home") { HomeCard(game, vm) }
 
+        // ---- activities, grouped
+        val visible = GameRules.visibleActivities(game)
+        activityGroup(
+            "gather", "Gather", visible.filter { it.kind == ActivityKind.GATHER }, game, vm, sections,
+            defaultOpen = true, filter = false,
+        )
+        activityGroup(
+            "fight", "Fight", visible.filter { it.kind == ActivityKind.COMBAT }, game, vm, sections,
+            defaultOpen = false, filter = false,
+            header = {
+                item(key = "styles") { StyleChips(game, vm) }
+                item(key = "combat_settings") { CombatSettings(game, vm) }
+            },
+        )
+        visible.filter { it.kind == ActivityKind.PROCESS }
+            .groupBy { it.skill }
+            .toSortedMap(compareBy<Skill?> { it?.ordinal ?: -1 })
+            .forEach { (skill, list) ->
+                activityGroup(
+                    "proc_${skill?.name}", skill?.displayName ?: "Make", list, game, vm, sections,
+                    defaultOpen = false, filter = true,
+                )
+            }
+        activityGroup(
+            "build", "Build", visible.filter { it.kind == ActivityKind.BUILD }, game, vm, sections,
+            defaultOpen = false, filter = true,
+        )
+
+        // ---- shops
         GameRules.shopsHere(game).forEach { (shop, tier) ->
-            item(key = "shop_" + shop.name) { SectionTitle("${shop.displayName} (tier $tier) · you have ${formatCoins(game.coins)}") }
-            items(GameData.shopStock(shop, tier), key = { "stock_" + shop.name + it.id }) { stock ->
-                val canAfford = game.coins >= stock.value
-                val room = GameRules.hasRoomFor(game, stock.id)
-                ItemRow(stock.name, null, price = "${formatCoins(stock.value.toLong())} each") {
-                    TextButton(onClick = { vm.buy(shop, stock.id, 1) }, enabled = canAfford && room) { Text("Buy") }
-                    TextButton(
-                        onClick = { vm.buy(shop, stock.id, 10) },
-                        enabled = game.coins >= stock.value * 10L && room,
-                    ) { Text("×10") }
+            section("shop_${shop.name}", "${shop.displayName} (tier $tier)", sections, defaultOpen = false) {
+                item(key = "coins_${shop.name}") {
+                    Text("You have ${formatCoins(game.coins)}", style = MaterialTheme.typography.bodySmall)
+                }
+                items(GameData.shopStock(shop, tier), key = { "stock_" + shop.name + it.id }) { stock ->
+                    val canAfford = game.coins >= stock.value
+                    val room = GameRules.hasRoomFor(game, stock.id)
+                    ItemRow(stock.name, null, price = "${formatCoins(stock.value.toLong())} each") {
+                        TextButton(onClick = { vm.buy(shop, stock.id, 1) }, enabled = canAfford && room) { Text("Buy") }
+                        TextButton(
+                            onClick = { vm.buy(shop, stock.id, 10) },
+                            enabled = game.coins >= stock.value * 10L && room,
+                        ) { Text("×10") }
+                    }
                 }
             }
         }
     }
 
     game.move?.let { move ->
-        item {
+        item(key = "move") {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text("Moving home to ${GameData.locations[move.toTownId]?.name}")
@@ -173,39 +282,64 @@ private fun LazyListScope.worldTab(game: GameState, status: UiStatus, vm: MainVi
     }
 
     if (game.isTravelling && status.cardioSessions.isNotEmpty()) {
-        item { SectionTitle("Logged cardio: apply to travel") }
-        items(status.cardioSessions, key = { it.id }) { session ->
-            Card(Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(session.title)
-                        Text("${session.minutes.toInt()} min → ${formatDistance(session.travelMeters)}", style = MaterialTheme.typography.bodySmall)
+        section("cardio", "Logged cardio: apply to travel (${status.cardioSessions.size})", sections, defaultOpen = true) {
+            items(status.cardioSessions, key = { it.id }) { session ->
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(session.title)
+                            Text("${session.minutes.toInt()} min → ${formatDistance(session.travelMeters)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Button(onClick = { vm.applyCardio(session) }) { Text("Apply") }
                     }
-                    Button(onClick = { vm.applyCardio(session) }) { Text("Apply") }
                 }
             }
         }
     }
 
-    item { SectionTitle("Travel") }
-    items(GameData.locations.values.filter { it.id != game.locationId || game.isTravelling }, key = { it.id }) { loc ->
-        val isDestination = game.travel?.toId == loc.id
-        Card(Modifier.fillMaxWidth().clickable(enabled = !isDestination) { vm.travelTo(loc.id) }) {
-            Column(Modifier.padding(12.dp)) {
-                Text(loc.name + if (isDestination) "  (heading here)" else "")
-                Text(
-                    "${formatDistance(GameRules.distanceTo(game, loc.id))} · ${loc.description}",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+    // ---- travel
+    val destinations = GameData.locations.values.filter { it.id != game.locationId || game.isTravelling }
+    section("travel", "Travel (${destinations.size} destinations)", sections, defaultOpen = true) {
+        items(destinations, key = { "dest_" + it.id }) { loc ->
+            val isDestination = game.travel?.toId == loc.id
+            Card(Modifier.fillMaxWidth().clickable(enabled = !isDestination) { vm.travelTo(loc.id) }) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(loc.name + if (isDestination) "  (heading here)" else "")
+                    Text(
+                        "${formatDistance(GameRules.distanceTo(game, loc.id))} · ${loc.description}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
     }
 
     if (status.recentEvents.isNotEmpty()) {
-        item { SectionTitle("Recent") }
-        items(status.recentEvents) { Text(it.title, style = MaterialTheme.typography.bodySmall) }
+        section("recent", "Recent", sections, defaultOpen = true) {
+            items(status.recentEvents) { Text(it.title, style = MaterialTheme.typography.bodySmall) }
+        }
     }
-    status.error?.let { item { Text("Sync error: $it", color = MaterialTheme.colorScheme.error) } }
+    status.error?.let { item(key = "error") { Text("Sync error: $it", color = MaterialTheme.colorScheme.error) } }
+
+    // ---- developer options (debug builds only)
+    if (isDebug) {
+        section("dev", "Developer options", sections, defaultOpen = false) {
+            item(key = "dev_travel") {
+                Column {
+                    Text("Travel distance (applies to the current trip too)", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1.0 to "100%", 0.1 to "10%", 0.01 to "1%").forEach { (scale, label) ->
+                            FilterChip(
+                                selected = game.devTravelScale == scale,
+                                onClick = { vm.setDevTravelScale(scale) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

@@ -593,3 +593,22 @@ class QuestTest {
         assertEquals(200L, s.coins)
     }
 }
+
+class DevOptionsTest {
+    private val engine = GameEngine(Random(1))
+
+    @Test fun travelScaleShrinksTrips() {
+        val full = GameRules.distanceTo(GameState(), "brindle_hollow")
+        val s = engine.setDevTravelScale(GameState(), 0.1)
+        assertEquals(full * 0.1, GameRules.distanceTo(s, "brindle_hollow"), 1e-6)
+        assertEquals(full * 0.1, engine.startTravel(s, "brindle_hollow").travel!!.totalMeters, 1e-6)
+    }
+
+    @Test fun changingScaleMidTripKeepsTheSameFractionDone() {
+        var s = engine.startTravel(GameState(), "brindle_hollow")
+        s = engine.applyEnergy(s, 0.0, 0.0, 390.0, NOW).state // about halfway
+        val fraction = s.travel!!.fraction
+        s = engine.setDevTravelScale(s, 0.01)
+        assertEquals(fraction, s.travel!!.fraction, 1e-6f)
+    }
+}

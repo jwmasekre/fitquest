@@ -84,7 +84,7 @@ class GameEngine(private val rng: Random = Random.Default) {
         val from = state.travel?.let { GameRules.nearestEnd(it) } ?: state.locationId
         if (from == destinationId) return state.copy(travel = null, locationId = from)
         return state.copy(
-            travel = Travel(from, destinationId, GameData.distanceMeters(from, destinationId)),
+            travel = Travel(from, destinationId, GameRules.travelMeters(state, from, destinationId)),
             locationId = from,
             selectedActivityId = null,
         )
@@ -98,6 +98,16 @@ class GameEngine(private val rng: Random = Random.Default) {
 
     fun setCombatStyle(state: GameState, style: CombatStyle): GameState =
         if (style.ranged) state.copy(rangedStyle = style) else state.copy(meleeStyle = style)
+
+    /** Developer option: shrink or restore travel distances. Rescales a trip in progress too. */
+    fun setDevTravelScale(state: GameState, scale: Double): GameState {
+        if (scale <= 0.0) return state
+        val ratio = scale / state.devTravelScale
+        return state.copy(
+            devTravelScale = scale,
+            travel = state.travel?.let { it.copy(totalMeters = it.totalMeters * ratio, progressMeters = it.progressMeters * ratio) },
+        )
+    }
 
     fun setDefeatOption(state: GameState, option: DefeatOption): GameState = state.copy(defeatOption = option)
 
@@ -217,7 +227,7 @@ class GameEngine(private val rng: Random = Random.Default) {
         return state.copy(
             coins = state.coins - fee,
             move = Move(home.townId, toTownId, fee),
-            travel = Travel(home.townId, toTownId, GameData.distanceMeters(home.townId, toTownId)),
+            travel = Travel(home.townId, toTownId, GameRules.travelMeters(state, home.townId, toTownId)),
             selectedActivityId = null,
         )
     }

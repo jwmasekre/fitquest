@@ -2,6 +2,7 @@ package com.fitquest
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -43,6 +44,7 @@ class MainActivity : ComponentActivity() {
                     vm = vm,
                     onRequestHealthPermissions = { healthPermissionLauncher.launch(vm.health.allPermissions) },
                     onInstallHealthConnect = ::openHealthConnectInStore,
+                    isDebug = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
                 )
             }
         }

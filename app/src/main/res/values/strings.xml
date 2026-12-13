@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">FitQuest</string>
+    <string name="channel_events">Game events</string>
+    <string name="channel_events_desc">Arrivals, level-ups and other progress</string>
+</resources>

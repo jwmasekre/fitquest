@@ -1,0 +1,508 @@
+package com.fitquest.game
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+private const val NOW = 1_000_000_000_000L
+
+class XpTableTest {
+    @Test fun matchesOsrsCurve() {
+        assertEquals(83L, XpTable.xpForLevel(2))
+        assertEquals(2_411L, XpTable.xpForLevel(15))
+        assertEquals(13_034_431L, XpTable.xpForLevel(99))
+        assertEquals(15, XpTable.levelForXp(2_411.0))
+        assertEquals(14, XpTable.levelForXp(2_410.9))
+    }
+}
+
+class GameDataTest {
+    @Test fun everyReferenceResolves() {
+        GameData.activities.values.forEach { a ->
+            (a.inputs.keys + a.outputs.map { it.itemId } + a.failOutputs.map { it.itemId }).forEach { id ->
+                assertNotNull("${a.id} references unknown item $id", GameData.items[id])
+            }
+        }
+        GameData.locations.values.forEach { loc ->
+            loc.activityIds.forEach { assertNotNull("${loc.id} references unknown activity $it", GameData.activities[it]) }
+        }
+        GameData.starterGear.values.forEach { assertNotNull(GameData.equipment[it]) }
+    }
+
+    @Test fun everyLadderTierIsObtainableSomewhere() {
+        val gatherable = GameData.locations.values.flatMap { it.activityIds }.toSet()
+        listOf("copper", "tin", "iron", "coal", "orichalcum", "mithral", "adamantine", "draconium", "demonite", "aetherite")
+            .forEach { assertTrue("$it rock missing from the map", "${it}_rock" in gatherable) }
+        Wood.entries.forEach { assertTrue("${it.id} tree missing from the map", "${it.id}_tree" in gatherable) }
+    }
+}
+
+class GameEngineTest {
+    private val engine = GameEngine(Random(42))
+
+    private fun at(locationId: String, select: String? = null, xp: Map<Skill, Double> = GameState.defaultXp()) =
+        GameState(locationId = locationId, selectedActivityId = select, xp = xp, lastOpenedEpochMs = NOW)
+
+    private fun withLevel(skill: Skill, level: Int) =
+        GameState.defaultXp() + (skill to XpTable.xpForLevel(level).toDouble())
+
+    // ---------------------------------------------------------------- calibration & gear
+
+    @Test fun thousandActiveKcalWithWoodenToolsReachesLevel15() {
+        val s = engine.applyEnergy(at("brindle_hollow", "copper_rock"), 1_000.0, 1_000.0, 0.0, NOW).state
+        assertEquals(15, s.levelOf(Skill.MINING))
+        assertEquals(137L, s.countOf("copper_ore")) // 2,411 xp / 17.5 per ore
+    }
+
+    @Test fun restingKcalEarnOneTenthOfActive() {
+        val active = engine.applyEnergy(at("brindle_hollow", "copper_rock"), 300.0, 300.0, 0.0, NOW).state.xpOf(Skill.MINING)
+        val resting = engine.applyEnergy(at("brindle_hollow", "copper_rock"), 300.0, 0.0, 0.0, NOW).state.xpOf(Skill.MINING)
+        assertEquals(active / Balance.ACTIVE_MULTIPLIER, resting, 1e-9)
+    }
+
+    @Test fun betterToolsBoostXpAndYield() {
+        val base = at("brindle_hollow", "copper_rock", withLevel(Skill.MINING, 10))
+        val steel = base.copy(equipped = base.equipped + (EquipSlot.PICKAXE to "steel_pickaxe"))
+        val a = engine.applyEnergy(base, 100.0, 100.0, 0.0, NOW).state
+        val b = engine.applyEnergy(steel, 100.0, 100.0, 0.0, NOW).state
+        val gainedA = a.xpOf(Skill.MINING) - base.xpOf(Skill.MINING)
+        val gainedB = b.xpOf(Skill.MINING) - base.xpOf(Skill.MINING)
+        assertEquals(gainedA * 1.35, gainedB, 1e-6)
+        assertTrue(b.countOf("copper_ore") > a.countOf("copper_ore"))
+    }
+
+    @Test fun woodenPickaxeCannotMineIron() {
+        val s = at("ironvale", xp = withLevel(Skill.MINING, 20))
+        val iron = GameData.activities.getValue("iron_rock")
+        assertEquals("Needs a bronze or better pickaxe", GameRules.blocker(s, iron))
+        val bronze = s.copy(equipped = s.equipped + (EquipSlot.PICKAXE to "bronze_pickaxe"))
+        assertNull(GameRules.blocker(bronze, iron))
+    }
+
+    @Test fun aetheritePickaxeSometimesDoublesYield() {
+        val base = at("brindle_hollow", "copper_rock", withLevel(Skill.MINING, 80))
+        val aeth = base.copy(equipped = base.equipped + (EquipSlot.PICKAXE to "aetherite_pickaxe"))
+        val s = engine.applyEnergy(aeth, 2_000.0, 2_000.0, 0.0, NOW).state
+        val actions = ((s.xpOf(Skill.MINING) - base.xpOf(Skill.MINING)) / 17.5).toLong()
+        assertTrue(s.countOf("copper_ore") > actions) // some doubled
+        assertTrue(s.countOf("copper_ore") < actions * 2)
+    }
+
+    @Test fun demonitePickaxeSmeltsWhileMining() {
+        val xp = withLevel(Skill.MINING, 80) + (Skill.SMITHING to XpTable.xpForLevel(5).toDouble())
+        val base = at("brindle_hollow", "copper_rock", xp)
+        val demon = base.copy(
+            equipped = base.equipped + (EquipSlot.PICKAXE to "demonite_pickaxe"),
+            inventory = mapOf("tin_ore" to 1_000L),
+        )
+        val s = engine.applyEnergy(demon, 2_000.0, 2_000.0, 0.0, NOW).state
+        assertTrue(s.countOf("bronze_bar") > 0)
+        assertTrue(s.countOf("tin_ore") < 1_000L)
+        assertTrue(s.xpOf(Skill.SMITHING) > xp.getValue(Skill.SMITHING))
+    }
+
+    // ---------------------------------------------------------------- processing, campfire, queue
+
+    @Test fun cookingOnCampfireBurnsLogsAndStopsWhenFuelRunsOut() {
+        // Brindle Hollow has no range: cooking falls back to a campfire.
+        val s0 = at("brindle_hollow", xp = withLevel(Skill.COOKING, 40)).copy(
+            inventory = mapOf("raw_shrimp" to 100L, "scrapwood_logs" to 2L), // 2 logs × 5 = 10 actions
+            queue = listOf(Job("cook_shrimp", null)),
+        )
+        val s = engine.applyEnergy(s0, 1_000.0, 1_000.0, 0.0, NOW).state
+        assertEquals(90L, s.countOf("raw_shrimp"))
+        assertEquals(10L, s.countOf("shrimp")) // level 40: no burns
+        assertEquals(0L, s.countOf("scrapwood_logs"))
+        // Leftover calories flowed to auto (gathering) once the fire ran out.
+        assertTrue(GameRules.plan(s)!!.jobIndex == null)
+    }
+
+    @Test fun queueRunsInOrderAndCompletesJobs() {
+        val s0 = at("ashford", xp = withLevel(Skill.SMITHING, 30)).copy( // high enough that nothing fails
+            inventory = mapOf("copper_ore" to 5L, "tin_ore" to 5L),
+            queue = listOf(Job("smelt_bronze", 3), Job("smith_bronze_pickaxe", 1)),
+        )
+        val r = engine.applyEnergy(s0, 1_000.0, 1_000.0, 0.0, NOW)
+        val s = r.state
+        assertEquals(2L, s.countOf("copper_ore"))
+        assertEquals(2L, s.countOf("bronze_bar")) // 3 smelted, 1 smithed
+        assertEquals(1L, s.countOf("bronze_pickaxe"))
+        assertTrue(s.queue.isEmpty())
+        assertEquals(2, r.events.count { it is GameEvent.JobComplete })
+    }
+
+    @Test fun jobsThatCantRunAreSkippedNotDeleted() {
+        val s0 = at("brindle_hollow").copy(queue = listOf(Job("smelt_bronze", 5), Job("copper_rock", 3)))
+        val s = engine.applyEnergy(s0, 100.0, 100.0, 0.0, NOW).state
+        assertEquals(listOf("smelt_bronze"), s.queue.map { it.activityId }) // no furnace here: kept
+        assertTrue(s.countOf("copper_ore") >= 3)
+    }
+
+    @Test fun queueSlotsGrowWithTotalLevel() {
+        assertEquals(2, GameRules.queueSlots(GameState()))
+        val maxed = GameState(xp = Skill.entries.associateWith { XpTable.xpForLevel(99).toDouble() })
+        assertEquals(16, GameRules.queueSlots(maxed))
+    }
+
+    // ---------------------------------------------------------------- inventory routing
+
+    @Test fun fullInventoryOverflowsToBankInTownAndGroundElsewhere() {
+        val full = (1..16).associate { "filler_$it" to 1L }
+        val town = at("ashford", "shrimp_spot").copy(inventory = full)
+        val t = engine.applyEnergy(town, 100.0, 100.0, 0.0, NOW).state
+        assertTrue((t.bank["raw_shrimp"] ?: 0L) > 0)
+
+        val wild = at("brindle_hollow", "copper_rock").copy(inventory = full)
+        val w = engine.applyEnergy(wild, 100.0, 100.0, 0.0, NOW).state
+        val dropped = w.ground.single()
+        assertEquals("copper_ore", dropped.itemId)
+        assertEquals(NOW + Balance.GROUND_ITEM_LIFETIME_MS, dropped.expiresAtEpochMs)
+        assertTrue(w.sinceLastOpen.groundItems.containsKey("copper_ore"))
+
+        // Expired ground items vanish on the next sync.
+        val later = engine.applyEnergy(w.copy(selectedActivityId = null), 0.0, 0.0, 0.0, dropped.expiresAtEpochMs + 1)
+        assertTrue(later.state.ground.isEmpty())
+    }
+
+    @Test fun equipSwapsGearThroughInventory() {
+        val s0 = at("ashford").copy(inventory = mapOf("bronze_pickaxe" to 1L))
+        val s = engine.equip(s0, "bronze_pickaxe", NOW)
+        assertEquals("bronze_pickaxe", s.equipped[EquipSlot.PICKAXE])
+        assertEquals(1L, s.countOf("wooden_pickaxe"))
+        assertEquals(0L, s.countOf("bronze_pickaxe"))
+    }
+
+    // ---------------------------------------------------------------- travel, health, summary
+
+    @Test fun travelTrainsAgilityAndHealthThenArrives() {
+        var s = engine.startTravel(GameState(), "brindle_hollow") // ≈ 781 m
+        s = engine.applyEnergy(s, 50.0, 50.0, 400.0, NOW).state
+        val agility = s.xpOf(Skill.AGILITY)
+        assertTrue(agility > 0.0)
+        assertEquals(GameState.defaultXp().getValue(Skill.HEALTH) + agility / 4, s.xpOf(Skill.HEALTH), 1e-6)
+
+        val r = engine.applyEnergy(s, 100.0, 100.0, 762.0, NOW)
+        assertNull(r.state.travel)
+        assertEquals("brindle_hollow", r.state.locationId)
+        assertTrue(r.events.any { it is GameEvent.Arrived })
+    }
+
+
+    @Test fun welcomeBackOnlyAfterEightHours() {
+        val s = engine.applyEnergy(at("brindle_hollow", "copper_rock"), 500.0, 100.0, 1_000.0, NOW + 1).state
+        val (_, early) = engine.openApp(s, NOW + 60_000)
+        assertNull(early)
+        val (reset, summary) = engine.openApp(s, NOW + Balance.WELCOME_BACK_AFTER_MS)
+        assertNotNull(summary)
+        assertEquals(500.0, summary!!.totalKcal, 1e-9)
+        assertTrue(summary.items.containsKey("copper_ore"))
+        assertTrue(reset.sinceLastOpen.isEmpty())
+    }
+}
+
+class CombatTest {
+    private val engine = GameEngine(Random(7))
+
+    private fun at(locationId: String, enemy: String, xp: Map<Skill, Double> = GameState.defaultXp()) =
+        GameState(locationId = locationId, selectedActivityId = enemy, xp = xp, lastOpenedEpochMs = NOW)
+
+    @Test fun bronzeItemsHaveNoLevelOffset() {
+        assertEquals(1, GameData.activities.getValue("smith_bronze_pickaxe").levelReq)
+        assertEquals(1, GameData.activities.getValue("smith_bronze_platebody").levelReq)
+        assertEquals(25, GameData.activities.getValue("smith_iron_platebody").levelReq) // iron 15 + body 10
+    }
+
+    @Test fun everyEnemyHasACombatActivityAndAHome() {
+        val placed = GameData.locations.values.flatMap { it.activityIds }.toSet()
+        GameData.enemies.keys.forEach { id ->
+            assertEquals(ActivityKind.COMBAT, GameData.activities.getValue(id).kind)
+            assertTrue("$id isn't placed anywhere", id in placed)
+        }
+    }
+
+    @Test fun thousandActiveKcalOfCombatReachesLevel15WithFood() {
+        val s0 = at("brindle_hollow", "giant_rat").copy(inventory = mapOf("shrimp" to 100L))
+        val s = engine.applyEnergy(s0, 1_000.0, 1_000.0, 0.0, NOW).state
+        assertEquals(15, s.levelOf(Skill.ATTACK)) // light style
+        assertTrue(s.countOf("bones") > 50)       // roughly an hour of rat fighting
+        assertTrue(s.currentHp > 0.0)
+    }
+
+    @Test fun heavyStyleTrainsStrengthAndFeedsHealth() {
+        val s0 = engine.setCombatStyle(at("brindle_hollow", "goblin"), CombatStyle.HEAVY)
+        val s = engine.applyEnergy(s0, 100.0, 100.0, 0.0, NOW).state
+        val str = s.xpOf(Skill.STRENGTH)
+        assertTrue(str > 0.0)
+        // 1/3 of Strength XP, plus 2 XP per damage taken.
+        assertTrue(s.xpOf(Skill.HEALTH) >= s0.xpOf(Skill.HEALTH) + str / 3 - 1e-6)
+        assertTrue(s.countOf("bones") > 0)
+    }
+
+    @Test fun defeatWithRespawnSendsYouToTown() {
+        val s0 = at("dragons_maw", "lesser_demon").copy(defeatOption = DefeatOption.RESPAWN)
+        val r = engine.applyEnergy(s0, 500.0, 500.0, 0.0, NOW)
+        assertTrue(r.events.any { it is GameEvent.Defeated })
+        assertEquals("ashford", r.state.locationId)
+        assertEquals(0.0, r.state.hpMissing, 1e-9)
+    }
+
+    @Test fun defeatWithSkillingOptionBlocksCombatUntilHealed() {
+        val s0 = at("dragons_maw", "lesser_demon")
+        val s = engine.applyEnergy(s0, 500.0, 500.0, 0.0, NOW).state
+        assertTrue(s.recovering)
+        assertNull(s.selectedActivityId)
+        assertEquals("Recovering after defeat", GameRules.blocker(s, GameData.activities.getValue("lesser_demon")))
+    }
+
+    @Test fun longRangeArcherTakesNoDamageFromMeleeAndBreaksSomeArrows() {
+        val s0 = engine.setCombatStyle(at("brindle_hollow", "giant_rat"), CombatStyle.LONG).copy(
+            equipped = GameData.starterGear + (EquipSlot.WEAPON to "scrapwood_shortbow"),
+            inventory = mapOf("bronze_arrow" to 500L),
+        )
+        val s = engine.applyEnergy(s0, 200.0, 200.0, 0.0, NOW).state
+        assertTrue(s.xpOf(Skill.RANGED) > 0.0)
+        assertEquals(0.0, s.hpMissing, 1e-9)
+        assertTrue(s.countOf("bronze_arrow") in 1L until 500L)
+    }
+
+    @Test fun bowWithoutArrowsCantFight() {
+        val s = at("brindle_hollow", "giant_rat").copy(
+            equipped = GameData.starterGear + (EquipSlot.WEAPON to "scrapwood_shortbow"),
+        )
+        assertEquals("Needs arrows", GameRules.blocker(s, GameData.activities.getValue("giant_rat")))
+    }
+
+    @Test fun demoniteArmorTradesDefenseForOffense() {
+        val s = GameState(
+            xp = Skill.entries.associateWith { XpTable.xpForLevel(90).toDouble() },
+            equipped = GameData.starterGear + mapOf(
+                EquipSlot.HEAD to "demonite_helmet", EquipSlot.BODY to "demonite_platebody",
+                EquipSlot.LEGS to "demonite_platelegs", EquipSlot.SHIELD to "demonite_shield",
+            ),
+        )
+        assertEquals(98.0, CombatMath.effectiveLevel(s, Skill.STRENGTH), 1e-9)
+        assertEquals(98.0, CombatMath.effectiveLevel(s, Skill.ATTACK), 1e-9)
+        assertEquals(78.0, CombatMath.effectiveLevel(s, Skill.DEFENSE), 1e-9)
+    }
+}
+
+class EconomyTest {
+    private val engine = GameEngine(Random(3))
+
+    @Test fun everyMadeItemHasAValue() {
+        GameData.activities.values.filter { it.kind == ActivityKind.PROCESS }.forEach { r ->
+            r.outputs.forEach { assertTrue("${it.itemId} has no value", GameData.items.getValue(it.itemId).value > 0) }
+        }
+        // Made items are worth more than their inputs.
+        assertTrue(GameData.items.getValue("bronze_bar").value > 2 * GameData.items.getValue("copper_ore").value - 1)
+    }
+
+    @Test fun lowLevelSmeltingSometimesFailsIntoScrap() {
+        val s0 = GameState(locationId = "ashford", queue = listOf(Job("smelt_bronze", 100)), lastOpenedEpochMs = NOW)
+            .copy(inventory = mapOf("copper_ore" to 100L, "tin_ore" to 100L))
+        val s = engine.applyEnergy(s0, 1_000.0, 1_000.0, 0.0, NOW).state
+        val bars = s.countOf("bronze_bar")
+        val scrap = s.countOf("bronze_scrap")
+        assertEquals(100L, bars + scrap) // every attempt used its ore
+        assertTrue(scrap > 0)
+        assertTrue(bars > 30) // ~60 expected at a 40% fail rate
+    }
+
+    @Test fun failChanceDropsWithLevelAndStationQuality() {
+        val smelt = GameData.activities.getValue("smelt_bronze")
+        val novice = GameState(locationId = "ashford")
+        // Level 1, recipe 1, bronze tier 1, Ashford furnace quality 2: 45% - 5% = 40%.
+        assertEquals(0.40, GameRules.failChance(novice, smelt), 1e-9)
+        val better = novice.copy(locationId = "kestrel_harbor") // furnace quality 8
+        assertEquals(0.10, GameRules.failChance(better, smelt), 1e-9)
+        val expert = novice.copy(xp = GameState.defaultXp() + (Skill.SMITHING to XpTable.xpForLevel(30).toDouble()))
+        assertEquals(0.0, GameRules.failChance(expert, smelt), 1e-9)
+    }
+
+    @Test fun lowQualityStationCantAttemptHighTierRecipes() {
+        val s = GameState(
+            locationId = "ashford",
+            xp = GameState.defaultXp() + (Skill.SMITHING to XpTable.xpForLevel(40).toDouble()),
+            inventory = mapOf("iron_ore" to 5L, "coal" to 5L),
+        )
+        assertEquals("Needs a better furnace", GameRules.blocker(s, GameData.activities.getValue("smelt_steel")))
+        assertNull(GameRules.blocker(s, GameData.activities.getValue("smelt_iron")))
+    }
+
+    @Test fun failedSmithingGivesScrapThatResmelts() {
+        assertEquals(listOf(Drop("bronze_scrap", 7)), GameData.activities.getValue("smith_bronze_platebody").failOutputs)
+        assertEquals(listOf(Drop("iron_scrap", 4)), GameData.activities.getValue("smith_iron_platelegs").failOutputs)
+        assertEquals(mapOf("bronze_scrap" to 2), GameData.activities.getValue("resmelt_bronze").inputs)
+    }
+
+    @Test fun buyAndSellAtShops() {
+        val s0 = GameState(locationId = "ashford", coins = 1_000L)
+        val axe = GameData.items.getValue("bronze_axe")
+        val bought = engine.buy(s0, ShopType.SMITHY, "bronze_axe", 2)
+        assertEquals(2L, bought.countOf("bronze_axe"))
+        assertEquals(1_000L - 2 * axe.value, bought.coins)
+
+        val sold = engine.sell(bought, "bronze_axe")
+        assertEquals(0L, sold.countOf("bronze_axe"))
+        assertEquals(bought.coins + 2 * GameData.sellPrice(axe), sold.coins)
+
+        // Ashford's smithy is tier 1: no steel.
+        assertEquals(s0, engine.buy(s0, ShopType.SMITHY, "steel_axe", 1))
+        // No shops in the wild.
+        assertEquals(s0.copy(locationId = "brindle_hollow"), engine.buy(s0.copy(locationId = "brindle_hollow"), ShopType.SMITHY, "bronze_axe", 1))
+    }
+
+    @Test fun coinDropsGoToThePurse() {
+        val s0 = GameState(locationId = "brindle_hollow", selectedActivityId = "goblin", lastOpenedEpochMs = NOW)
+            .copy(inventory = mapOf("shrimp" to 50L))
+        val s = engine.applyEnergy(s0, 1_000.0, 1_000.0, 0.0, NOW).state
+        assertTrue(s.coins > 0)
+        assertEquals(0L, s.countOf(GameData.COINS))
+    }
+}
+
+class ConstructionTest {
+    private val engine = GameEngine(Random(11))
+
+    private fun withConstruction(level: Int) =
+        GameState.defaultXp() + (Skill.CONSTRUCTION to XpTable.xpForLevel(level).toDouble())
+
+    private val house = Structure("house")
+
+    @Test fun everyBuildingMaterialExistsAndIsMakeable() {
+        val made = GameData.activities.values.flatMap { it.outputs.map { o -> o.itemId } }.toSet()
+        GameData.buildings.values.forEach { b ->
+            b.materials.keys.forEach { id ->
+                assertNotNull("${b.id} needs unknown $id", GameData.items[id])
+                assertTrue("${b.id} needs $id, which nothing produces", id in made)
+            }
+        }
+    }
+
+    @Test fun buyLotThenBuildHouse() {
+        val s0 = GameState(locationId = "ashford", coins = 600L, lastOpenedEpochMs = NOW)
+        val lot = engine.buyLot(s0)
+        assertEquals(100L, lot.coins) // Ashford lots cost 500
+        assertEquals("ashford", lot.home?.townId)
+        assertEquals("ashford", GameRules.respawnLocation(GameState())) // no house yet: start town
+
+        val ready = lot.copy(
+            inventory = mapOf("scrapwood_plank" to 20L, "bronze_nails" to 15L, "clay" to 10L),
+            queue = listOf(Job("build_house", 1)),
+        )
+        val r = engine.applyEnergy(ready, 1_000.0, 1_000.0, 0.0, NOW)
+        val s = r.state
+        assertTrue(s.home!!.hasHouse)
+        assertTrue(s.queue.isEmpty())
+        assertEquals(0L, s.countOf("scrapwood_plank"))
+        assertTrue(r.events.any { it is GameEvent.BuildingComplete })
+        assertEquals(300.0, s.xpOf(Skill.CONSTRUCTION), 1e-6)
+    }
+
+    @Test fun buildingWorkCarriesOverBetweenSyncs() {
+        val s0 = GameState(
+            locationId = "ashford", home = Home("ashford"), selectedActivityId = "build_house", lastOpenedEpochMs = NOW,
+            inventory = mapOf("scrapwood_plank" to 20L, "bronze_nails" to 15L, "clay" to 10L),
+        )
+        val half = engine.applyEnergy(s0, 60.0, 60.0, 0.0, NOW).state // ≈145 of 300 work
+        assertEquals(1, half.projects.size)
+        assertEquals(0L, half.countOf("clay")) // materials taken up front
+        val done = engine.applyEnergy(half, 100.0, 100.0, 0.0, NOW).state
+        assertTrue(done.home!!.hasHouse)
+        assertTrue(done.projects.isEmpty())
+    }
+
+    @Test fun localFacilityAddsAStationOutsideTown() {
+        val s0 = GameState(
+            locationId = "brindle_hollow", xp = withConstruction(5), selectedActivityId = "build_anvil_1",
+            inventory = mapOf("cedar_plank" to 10L, "bronze_nails" to 15L, "clay" to 10L), lastOpenedEpochMs = NOW,
+        )
+        assertNull(GameRules.stationsHere(s0)[Station.ANVIL])
+        val s = engine.applyEnergy(s0, 500.0, 500.0, 0.0, NOW).state
+        assertEquals(2, GameRules.stationsHere(s)[Station.ANVIL])
+        assertNull(GameRules.blocker(s.copy(inventory = mapOf("bronze_bar" to 1L)), GameData.activities.getValue("smith_bronze_sword")))
+    }
+
+    @Test fun locationsHaveLimitedSpace() {
+        val s = GameState(
+            locationId = "brindle_hollow", xp = withConstruction(5),
+            facilities = mapOf("brindle_hollow" to listOf(Structure("anvil_1"), Structure("furnace_1"))),
+            inventory = mapOf("cedar_plank" to 10L, "bronze_nails" to 15L, "clay" to 10L),
+        )
+        assertEquals("Not enough space", GameRules.blocker(s, GameData.activities.getValue("build_range_1")))
+    }
+
+    @Test fun replacingAFacilityTearsDownTheOldOneForPartialMaterials() {
+        val s0 = GameState(
+            locationId = "brindle_hollow", xp = withConstruction(30), selectedActivityId = "build_anvil_2",
+            facilities = mapOf("brindle_hollow" to listOf(Structure("anvil_1"))),
+            inventory = mapOf("teak_plank" to 10L, "steel_nails" to 15L, "stone_block" to 10L), lastOpenedEpochMs = NOW,
+        )
+        val s = engine.applyEnergy(s0, 1_000.0, 1_000.0, 0.0, NOW).state
+        assertEquals(listOf("anvil_2"), s.facilities.getValue("brindle_hollow").map { it.buildingId })
+        assertEquals(4, GameRules.stationsHere(s)[Station.ANVIL])
+        // 20% + 0.5% × 30 = 35% of 10 planks / 15 nails / 10 clay, rounded down.
+        assertEquals(3L, s.countOf("cedar_plank"))
+        assertEquals(5L, s.countOf("bronze_nails"))
+        assertEquals(3L, s.countOf("clay"))
+    }
+
+    @Test fun storageWingAddsSlotsEverywhere() {
+        val s = GameState(locationId = "dragons_maw", home = Home("ashford", listOf(house, Structure("storage_2"))))
+        assertEquals(16 + 8, GameRules.inventorySlots(s))
+    }
+
+    @Test fun structuresWearWithEffortAndCanBeRepaired() {
+        val s0 = GameState(locationId = "ashford", home = Home("ashford", listOf(house)), lastOpenedEpochMs = NOW)
+        val worn = engine.applyEnergy(s0, 2_000.0, 2_000.0, 0.0, NOW).state
+        assertEquals(0.9, worn.home!!.structures.single().condition, 1e-9) // 2,000 effort = 10%
+        assertNull(GameRules.blocker(
+            worn.copy(inventory = mapOf("scrapwood_plank" to 5L, "bronze_nails" to 4L, "clay" to 3L)),
+            GameData.activities.getValue("repair_house"),
+        ))
+    }
+
+    @Test fun movingHomeIsALockedTripThatRebuildsOnArrival() {
+        val s0 = GameState(locationId = "ashford", coins = 2_000L, home = Home("ashford", listOf(house)))
+        val fee = GameRules.lotPrice("millbrook")
+        var s = engine.startMove(s0, "millbrook")
+        assertEquals(2_000L - fee, s.coins)
+        assertEquals("millbrook", s.travel?.toId)
+        assertEquals(s, engine.startTravel(s, "kestrel_harbor")) // locked
+
+        val r = engine.applyEnergy(s, 100.0, 100.0, 2_000.0, NOW)
+        s = r.state
+        assertNull(s.move)
+        assertEquals("millbrook", s.home?.townId)
+        assertTrue(s.home!!.hasHouse)
+        assertTrue(r.events.any { it is GameEvent.HomeMoved })
+        assertEquals("millbrook", GameRules.respawnLocation(s))
+    }
+
+    @Test fun cancellingAMoveRefundsTheFee() {
+        val s0 = GameState(locationId = "ashford", coins = 2_000L, home = Home("ashford", listOf(house)))
+        val cancelled = engine.cancelMove(engine.startMove(s0, "millbrook"))
+        assertEquals(2_000L, cancelled.coins)
+        assertNull(cancelled.move)
+        assertEquals("ashford", cancelled.home?.townId)
+        assertTrue(cancelled.isTravelling) // still has to finish the trip somewhere
+    }
+
+    @Test fun cantMoveToALotThatsTooSmall() {
+        val wings = listOf("storage_1", "kitchen_1", "bedroom_1", "study_1").map { Structure(it) }
+        val s = GameState(locationId = "ashford", coins = 5_000L, home = Home("ashford", listOf(house) + wings))
+        assertEquals("Lot too small: tear down 2 units first", GameRules.moveBlocker(s, "millbrook"))
+    }
+
+    @Test fun defeatRespawnsAtHome() {
+        val s0 = GameState(
+            locationId = "dragons_maw", selectedActivityId = "lesser_demon", defeatOption = DefeatOption.RESPAWN,
+            home = Home("millbrook", listOf(house)), lastOpenedEpochMs = NOW,
+        )
+        val s = engine.applyEnergy(s0, 300.0, 300.0, 0.0, NOW).state
+        assertEquals("millbrook", s.locationId)
+    }
+}

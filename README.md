@@ -1,0 +1,103 @@
+# FitQuest (working title)
+
+An idle RPG for Android in the spirit of Old School RuneScape and Idle Iktah. Real-world activity
+read from Health Connect powers the game. The full design is in **DESIGN.md**.
+
+## What's implemented
+
+- **Calories become XP.**
+  - Resting calories count at 1× and active calories at 10×.
+  - 1,000 active kcal with wooden tools takes a skill from level 1 to 15, on the OSRS curve.
+- **Travel.**
+  - Real distance moves you toward your destination, and calories on the way train Agility.
+  - Logged stationary cardio can be applied to travel.
+- **18 skills.** Gathering and processing work. Agility trains through travel.
+  - Health gains 1/3 of Strength XP and 1/4 of Agility XP.
+- **Material ladders as data.**
+  - Ten metal tiers, wood through demonite and aetherite: ores, smelting, and a smithed pickaxe,
+    axe and sword for each tier.
+  - Nine woods, each with its own trees and craftable shortbows.
+  - Hide items.
+- **Tool gating and bonuses.**
+  - A tool must be at most one tier below the resource. For example, a wooden pickaxe can't mine iron.
+  - Tool tier multiplies both XP and yield.
+  - Demonite tools have a 15% chance to auto-process as you gather. Aetherite tools have a 15%
+    chance to double the yield.
+- **Stations and campfires.**
+  - Processing needs a station at the location.
+  - Basic cooking can fall back to a campfire anywhere, burning logs as fuel.
+  - Cooking can burn food, and the chance drops with level.
+- **Inventory.**
+  - 16 slots; each item type uses one slot and stacks without limit.
+  - When the inventory is full, new item types go to the bank in a bank town, or onto the ground
+    elsewhere for 24 hours.
+  - The bank is unlimited.
+- **Job queue.**
+  - 2–16 slots, growing with total level.
+  - Jobs run in order. A job that can't run where you are is skipped, not deleted.
+  - When nothing in the queue can run, calories go to your selected activity, or by default to
+    the lowest skill.
+- **Combat simulator.**
+  - Fights play out attack by attack, with accuracy, damage, armor and penetration, attack speed,
+    and evasion.
+  - Melee and ranged styles, with reach rules for each range band.
+  - HP regenerates, food is eaten automatically, and arrows can break.
+  - On defeat you either switch to skilling or respawn in town, whichever you've set.
+  - Metal and leather armor are craftable, including the demonite, aetherite and demonskin set bonuses.
+- **Coins and shops.**
+  - Coins drop from enemies and are kept in a purse, so they don't use an inventory slot.
+  - Shop types (general store, smithy, bakery, bar) have tiers that cap their stock.
+  - You buy at an item's value and sell at 40%. Values come from recipes.
+- **Production failure.**
+  - Every recipe can fail. The chance falls with your level and with station quality.
+  - Failed metalwork leaves scrap, and 2 scrap re-smelts into 1 bar.
+  - Low-quality stations can't attempt high-tier recipes.
+- **Construction.**
+  - Planks, nails, clay, stone, gold and cloth.
+  - Buy a home lot, then build the house and wings: storage slots, a workshop, kitchen, bedroom,
+    study and altar room.
+  - Local facilities (crafting stations at 4 quality tiers) can be built outside towns, with limited
+    space. Replacing one tears down the old one for partial materials back.
+  - Moving home is a locked trip, and it can be cancelled for a refund.
+  - Structures wear as you put in effort and can be repaired.
+  - Your home is your respawn point.
+- **Welcome-back summary.** It appears after 8 or more hours away and covers calories, distance,
+  arrivals, XP, levels and items (including dropped ones).
+- **Background sync** runs every 15 minutes and sends notifications for level-ups, arrivals,
+  finished jobs and items dropped from a full inventory.
+
+## Not yet implemented
+
+- Farming, Alchemy, Enchanting, potions, town improvements, tutorial quests and weekly goals.
+
+## Project layout
+
+```
+app/src/main/java/com/fitquest/
+  game/      Pure Kotlin rules (no Android)
+    Skill.kt       Skills and combat styles
+    Materials.kt   Metal, wood and hide ladders
+    GameData.kt    Items, equipment, activities (gather, process, combat) and locations
+    GameRules.kt   Read-only rules: requirements, limits, plan (queue → selection → auto)
+    GameEngine.kt  State changes: energy spending, travel, items, queue, bank, ground
+    GameState.kt   Save data
+    Balance.kt     All tuning constants
+  data/      DataStore save file (one JSON blob)
+  health/    Health Connect reads
+  sync/      Ledger-based sync and the periodic worker
+  notify/    Notifications
+  ui/        ViewModel and the Compose screen (World, Skills, Items and Queue tabs)
+app/src/test/  Engine and data tests
+```
+
+## Getting started
+
+1. Open the folder in Android Studio. If it offers to update AGP, Kotlin or library versions,
+   accepting is fine. They're all in `gradle/libs.versions.toml`.
+2. Make sure Health Connect is installed on the phone and that your watch or fitness app writes
+   calories and distance to it.
+3. Run the app, tap **Grant access**, and allow everything, including background access.
+4. Run the tests with `./gradlew :app:testDebugUnitTest`. If there's no wrapper jar, run `gradle wrapper` first.
+
+The save format changed in version 2. An older save is replaced with a new game, which is fine
+before release.

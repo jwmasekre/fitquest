@@ -1,0 +1,576 @@
+package com.fitquest.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.health.connect.client.HealthConnectClient
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fitquest.game.ActivityKind
+import com.fitquest.game.CombatMath
+import com.fitquest.game.CombatStyle
+import com.fitquest.game.DefeatOption
+import com.fitquest.game.EquipSlot
+import com.fitquest.game.GameData
+import com.fitquest.game.GameRules
+import com.fitquest.game.GameState
+import com.fitquest.game.Skill
+import com.fitquest.game.SkillCategory
+import com.fitquest.game.Summary
+import com.fitquest.game.XpTable
+import java.util.Locale
+
+private enum class MainTab(val label: String) { WORLD("World"), SKILLS("Skills"), ITEMS("Items"), QUEUE("Queue") }
+
+@Composable
+fun MainScreen(
+    vm: MainViewModel,
+    onRequestHealthPermissions: () -> Unit,
+    onInstallHealthConnect: () -> Unit,
+) {
+    val game by vm.game.collectAsStateWithLifecycle()
+    val status by vm.status.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+
+    status.welcomeBack?.let { WelcomeBackDialog(it, onDismiss = { vm.dismissWelcomeBack() }) }
+
+    Scaffold(
+        topBar = {
+            TabRow(selectedTabIndex = tab) {
+                MainTab.entries.forEachIndexed { i, t ->
+                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t.label) })
+                }
+            }
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (status.healthSdkStatus != HealthConnectClient.SDK_AVAILABLE) {
+                item { SetupCard("Health Connect is needed to track your activity.", "Get Health Connect", onInstallHealthConnect) }
+            } else if (!status.hasPermissions) {
+                item { SetupCard("Allow FitQuest to read calories, distance and workouts.", "Grant access", onRequestHealthPermissions) }
+            }
+            item { StatusCard(game, status.syncing, onSync = { vm.refresh() }) }
+
+            when (MainTab.entries[tab]) {
+                MainTab.WORLD -> worldTab(game, status, vm)
+                MainTab.SKILLS -> skillsTab(game)
+                MainTab.ITEMS -> itemsTab(game, vm)
+                MainTab.QUEUE -> queueTab(game, vm)
+            }
+        }
+    }
+}
+
+// ============================================================================ World
+
+private fun LazyListScope.worldTab(game: GameState, status: UiStatus, vm: MainViewModel) {
+    if (!game.isTravelling) {
+        item { SectionTitle("At ${game.location.name}") }
+        item {
+            val stations = GameRules.stationsHere(game).entries.joinToString { "${it.key.displayName} (q${it.value})" }
+            Text(
+                game.location.description + (if (stations.isNotEmpty()) "\nStations: $stations" else "") +
+                    (if (game.location.hasBank) "\nBank available" else ""),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        item { HomeCard(game, vm) }
+        item { StyleChips(game, vm) }
+        item { CombatSettings(game, vm) }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Auto: train lowest skill", Modifier.weight(1f))
+                if (game.selectedActivityId != null) TextButton(onClick = { vm.selectActivity(null) }) { Text("Use auto") }
+            }
+        }
+        items(GameRules.visibleActivities(game), key = { it.id }) { a -> ActivityRow(game, a, vm) }
+
+        GameRules.shopsHere(game).forEach { (shop, tier) ->
+            item(key = "shop_" + shop.name) { SectionTitle("${shop.displayName} (tier $tier) · you have ${formatCoins(game.coins)}") }
+            items(GameData.shopStock(shop, tier), key = { "stock_" + shop.name + it.id }) { stock ->
+                val canAfford = game.coins >= stock.value
+                val room = GameRules.hasRoomFor(game, stock.id)
+                ItemRow(stock.name, null, price = "${formatCoins(stock.value.toLong())} each") {
+                    TextButton(onClick = { vm.buy(shop, stock.id, 1) }, enabled = canAfford && room) { Text("Buy") }
+                    TextButton(
+                        onClick = { vm.buy(shop, stock.id, 10) },
+                        enabled = game.coins >= stock.value * 10L && room,
+                    ) { Text("×10") }
+                }
+            }
+        }
+    }
+
+    game.move?.let { move ->
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Moving home to ${GameData.locations[move.toTownId]?.name}")
+                    Text(
+                        "Your home is rebuilt there when you arrive. Until then nothing else can be done.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    TextButton(onClick = { vm.cancelMove() }) { Text("Cancel move (refund ${formatCoins(move.fee)})") }
+                }
+            }
+        }
+    }
+
+    if (game.isTravelling && status.cardioSessions.isNotEmpty()) {
+        item { SectionTitle("Logged cardio: apply to travel") }
+        items(status.cardioSessions, key = { it.id }) { session ->
+            Card(Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(session.title)
+                        Text("${session.minutes.toInt()} min → ${formatDistance(session.travelMeters)}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Button(onClick = { vm.applyCardio(session) }) { Text("Apply") }
+                }
+            }
+        }
+    }
+
+    item { SectionTitle("Travel") }
+    items(GameData.locations.values.filter { it.id != game.locationId || game.isTravelling }, key = { it.id }) { loc ->
+        val isDestination = game.travel?.toId == loc.id
+        Card(Modifier.fillMaxWidth().clickable(enabled = !isDestination) { vm.travelTo(loc.id) }) {
+            Column(Modifier.padding(12.dp)) {
+                Text(loc.name + if (isDestination) "  (heading here)" else "")
+                Text(
+                    "${formatDistance(GameRules.distanceTo(game, loc.id))} · ${loc.description}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+
+    if (status.recentEvents.isNotEmpty()) {
+        item { SectionTitle("Recent") }
+        items(status.recentEvents) { Text(it.title, style = MaterialTheme.typography.bodySmall) }
+    }
+    status.error?.let { item { Text("Sync error: $it", color = MaterialTheme.colorScheme.error) } }
+}
+
+@Composable
+private fun ActivityRow(game: GameState, a: com.fitquest.game.Activity, vm: MainViewModel) {
+    val blocker = GameRules.blocker(game, a)
+    val selected = game.selectedActivityId == a.id
+    val skill = GameRules.trainedSkill(game, a)
+    val enemy = GameData.enemies[a.id]
+    val building = a.buildingId?.let { GameData.buildings[it] }
+    val project = GameRules.projectFor(game, a)
+    val detail = buildString {
+        if (enemy != null) append("Level ${enemy.combatLevel} enemy · trains ${skill.displayName}")
+        else append("${skill.displayName} ${a.levelReq}")
+        if (building != null) {
+            val mats = if (a.repair) GameRules.repairMaterials(building) else building.materials
+            if (project != null) append(" · ${(project.fraction * 100).toInt()}% built")
+            else append(" · needs " + mats.entries.joinToString { "${it.value} ${GameData.itemName(it.key)}" })
+            if (!a.repair) append(" · ${GameRules.footprint(game, building)} space")
+        }
+        if (a.inputs.isNotEmpty()) append(" · uses " + a.inputs.entries.joinToString { "${it.value} ${GameData.itemName(it.key)}" })
+        if (a.kind == ActivityKind.PROCESS && GameRules.usesCampfire(game, a) && blocker == null) append(" · campfire")
+        if (a.kind == ActivityKind.PROCESS && blocker == null) {
+            val fail = GameRules.failChance(game, a)
+            if (fail > 0.0) append(" · ${(fail * 100).toInt()}% fail")
+        }
+        blocker?.let { append(" · $it") }
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(a.name + if (selected) "  ✓" else "")
+            Text(detail, style = MaterialTheme.typography.bodySmall)
+            Row {
+                TextButton(onClick = { vm.selectActivity(a.id) }, enabled = blocker == null && !selected) { Text("Do") }
+                if (a.kind == ActivityKind.BUILD) {
+                    TextButton(onClick = { vm.enqueue(a.id, 1) }) { Text("Queue") }
+                } else {
+                    TextButton(onClick = { vm.enqueue(a.id, 10) }) { Text("Queue 10") }
+                    TextButton(onClick = { vm.enqueue(a.id, null) }) {
+                        Text(if (a.kind == ActivityKind.PROCESS) "Queue all" else "Queue ∞")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StyleChips(game: GameState, vm: MainViewModel) {
+    val ranged = GameRules.equippedGear(game, EquipSlot.WEAPON)?.ranged == true
+    val current = GameRules.currentStyle(game)
+    Column {
+        Text(if (ranged) "Ranged style" else "Melee style", style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CombatStyle.entries.filter { it.ranged == ranged }.forEach { style ->
+                FilterChip(
+                    selected = current == style,
+                    onClick = { vm.setCombatStyle(style) },
+                    label = { Text("${style.displayName} (${style.trains.displayName})") },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeCard(game: GameState, vm: MainViewModel) {
+    val home = game.home
+    val here = game.locationId
+    val facilities = game.facilities[here].orEmpty()
+    if (!game.location.isTown && facilities.isEmpty()) return
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            when {
+                // ---- wild: local facilities
+                !game.location.isTown -> {
+                    Text("Your facilities here (${GameRules.usedUnits(game, here)}/${GameRules.capacityAt(game, here)} space)")
+                    facilities.forEach { StructureRow(game, it, vm) }
+                }
+                // ---- town without a home anywhere
+                home == null -> {
+                    Text("Buy a home lot here for ${formatCoins(GameRules.lotPrice(here))}")
+                    Text(
+                        "Your home is your respawn point and holds storage, workshops and more.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    val blocker = GameRules.lotBlocker(game)
+                    TextButton(onClick = { vm.buyLot() }, enabled = blocker == null) { Text(blocker ?: "Buy lot") }
+                }
+                // ---- your home town
+                home.townId == here -> {
+                    Text(
+                        "Your home (${GameRules.usedUnits(game, GameData.HOME)}/${GameRules.capacityAt(game, GameData.HOME)} space)" +
+                            if (!home.hasHouse) " · build the house to move in" else " · respawn point",
+                    )
+                    home.structures.forEach { StructureRow(game, it, vm) }
+                    if (home.hasHouse) {
+                        Text("Move home", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+                        GameData.locations.values.filter { it.isTown && it.id != here }.forEach { town ->
+                            val blocker = GameRules.moveBlocker(game, town.id)
+                            TextButton(onClick = { vm.startMove(town.id) }, enabled = blocker == null) {
+                                Text("${town.name}: ${formatCoins(GameRules.lotPrice(town.id))}" + (blocker?.let { " · $it" } ?: ""))
+                            }
+                        }
+                    }
+                }
+                else -> Text(
+                    "Your home is in ${GameData.locations[home.townId]?.name}. Start a move from there.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StructureRow(game: GameState, st: com.fitquest.game.Structure, vm: MainViewModel) {
+    val state = when {
+        st.isRuined -> "ruined"
+        st.isWeakened -> "weakened"
+        else -> "ok"
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(st.def.name)
+            Text("Condition ${(st.condition * 100).toInt()}% ($state)", style = MaterialTheme.typography.bodySmall)
+        }
+        TextButton(onClick = { vm.demolish(st.buildingId) }) { Text("Tear down") }
+    }
+}
+
+@Composable
+private fun CombatSettings(game: GameState, vm: MainViewModel) {
+    val ranged = GameRules.equippedGear(game, EquipSlot.WEAPON)?.ranged == true
+    val stats = CombatMath.playerStats(game, if (ranged) CombatMath.bestAmmo(game.inventory) else null)
+    Column {
+        Text(
+            "Hit ${stats.minHit}–${stats.maxHit} · every ${"%.1f".format(Locale.US, stats.interval)}s · armor ${stats.armor.toInt()}" +
+                if (ranged) " · arrows: ${CombatMath.bestAmmo(game.inventory)?.let { GameData.itemName(it.itemId) } ?: "none"}" else "",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text("Auto-eat below", style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0.25, 0.5, 0.75).forEach { f ->
+                FilterChip(
+                    selected = game.autoEatThreshold == f,
+                    onClick = { vm.setAutoEatThreshold(f) },
+                    label = { Text("${(f * 100).toInt()}%") },
+                )
+            }
+        }
+        Text("If defeated", style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DefeatOption.entries.forEach { option ->
+                FilterChip(
+                    selected = game.defeatOption == option,
+                    onClick = { vm.setDefeatOption(option) },
+                    label = { Text(option.displayName) },
+                )
+            }
+        }
+    }
+}
+
+// ============================================================================ Skills
+
+private fun LazyListScope.skillsTab(game: GameState) {
+    item {
+        Text(
+            "Total level ${GameRules.totalLevel(game)} · queue slots ${GameRules.queueSlots(game)}",
+            style = MaterialTheme.typography.titleSmall,
+        )
+    }
+    SkillCategory.entries.forEach { cat ->
+        item { SectionTitle(cat.displayName) }
+        items(Skill.entries.filter { it.category == cat }, key = { it.name }) { skill -> SkillRow(game, skill) }
+    }
+}
+
+@Composable
+private fun SkillRow(game: GameState, skill: Skill) {
+    val xp = game.xpOf(skill)
+    Column {
+        Row {
+            Text(skill.displayName, Modifier.weight(1f))
+            Text("Lv ${XpTable.levelForXp(xp)}", Modifier.width(56.dp))
+            Text("%,d xp".format(Locale.US, xp.toLong()), style = MaterialTheme.typography.bodySmall)
+        }
+        LinearProgressIndicator(progress = { XpTable.progressInLevel(xp) }, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+// ============================================================================ Items
+
+private fun LazyListScope.itemsTab(game: GameState, vm: MainViewModel) {
+    val atBank = GameRules.canUseBank(game)
+
+    item { Text("Coins: ${formatCoins(game.coins)}", style = MaterialTheme.typography.titleSmall) }
+    item { SectionTitle("Equipped") }
+    items(EquipSlot.entries, key = { "eq_" + it.name }) { slot ->
+        Text("${slot.displayName.replaceFirstChar { it.uppercase() }}: ${game.equipped[slot]?.let(GameData::itemName) ?: "nothing"}")
+    }
+
+    item {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle("Inventory (${game.inventory.size}/${GameRules.inventorySlots(game)} slots)", Modifier.weight(1f))
+            if (atBank && game.inventory.isNotEmpty()) TextButton(onClick = { vm.depositAll() }) { Text("Deposit all") }
+        }
+    }
+    if (game.inventory.isEmpty()) item { Text("Empty.", style = MaterialTheme.typography.bodySmall) }
+    items(game.inventory.entries.sortedBy { GameData.itemName(it.key) }, key = { "inv_" + it.key }) { (id, qty) ->
+        val item = GameData.items[id]
+        val sellFor = item?.takeIf { GameRules.canSell(game, id) }?.let { GameData.sellPrice(it) }
+        ItemRow(GameData.itemName(id), qty, price = sellFor?.let { "sells ${formatCoins(it)}" }) {
+            if (GameRules.canEquip(game, id)) TextButton(onClick = { vm.equip(id) }) { Text("Equip") }
+            if (atBank) TextButton(onClick = { vm.deposit(id) }) { Text("Deposit") }
+            if (sellFor != null) TextButton(onClick = { vm.sell(id) }) { Text("Sell all") }
+        }
+    }
+
+    val groundHere = game.ground.filter { it.locationId == game.locationId && !game.isTravelling }
+    if (groundHere.isNotEmpty()) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle("On the ground here", Modifier.weight(1f))
+                TextButton(onClick = { vm.pickUpGround() }) { Text("Pick up") }
+            }
+        }
+        items(groundHere, key = { "gnd_" + it.itemId }) { g ->
+            ItemRow(GameData.itemName(g.itemId), g.quantity) {
+                Text(timeLeft(g.expiresAtEpochMs), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    val groundElsewhere = game.ground.filter { it.locationId != game.locationId || game.isTravelling }
+    if (groundElsewhere.isNotEmpty()) {
+        item { SectionTitle("Dropped elsewhere") }
+        items(groundElsewhere, key = { "gnd_" + it.locationId + it.itemId }) { g ->
+            ItemRow(GameData.itemName(g.itemId), g.quantity) {
+                Text("${GameData.locations[g.locationId]?.name} · ${timeLeft(g.expiresAtEpochMs)}", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+
+    item { SectionTitle(if (atBank) "Bank" else "Bank (visit a town with a bank)") }
+    if (game.bank.isEmpty()) item { Text("Empty.", style = MaterialTheme.typography.bodySmall) }
+    items(game.bank.entries.sortedBy { GameData.itemName(it.key) }, key = { "bank_" + it.key }) { (id, qty) ->
+        ItemRow(GameData.itemName(id), qty) {
+            if (atBank) TextButton(onClick = { vm.withdraw(id) }, enabled = GameRules.hasRoomFor(game, id)) { Text("Withdraw") }
+        }
+    }
+}
+
+@Composable
+private fun ItemRow(name: String, qty: Long?, price: String? = null, actions: @Composable () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(if (qty != null) "$name × ${"%,d".format(Locale.US, qty)}" else name)
+            price?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+        actions()
+    }
+}
+
+// ============================================================================ Queue
+
+private fun LazyListScope.queueTab(game: GameState, vm: MainViewModel) {
+    val current = GameRules.plan(game)
+    item {
+        Text(
+            "Jobs ${game.queue.size}/${GameRules.queueSlots(game)}. Add jobs from the World tab. " +
+                "Jobs that can't run here are skipped until they can.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (game.queue.isEmpty()) item { Text("Queue is empty: calories go to your selection or auto.") }
+    itemsIndexed(game.queue) { i, job ->
+        val a = GameData.activities[job.activityId]
+        val running = current?.jobIndex == i
+        val blocker = a?.let { GameRules.blocker(game, it) }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Text("${i + 1}. ${a?.name ?: job.activityId}" + if (running) "  (running)" else "")
+                Text(
+                    (job.target?.let { "${job.done} / $it" } ?: "${job.done} done · until it can't") +
+                        (if (!running && blocker != null) " · skipped: $blocker" else ""),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row {
+                    TextButton(onClick = { vm.moveJobUp(i) }, enabled = i > 0) { Text("Move up") }
+                    TextButton(onClick = { vm.removeJob(i) }) { Text("Remove") }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================ shared
+
+@Composable
+private fun StatusCard(game: GameState, syncing: Boolean, onSync: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            val travel = game.travel
+            if (travel != null) {
+                Text("Travelling to ${GameData.locations.getValue(travel.toId).name}", style = MaterialTheme.typography.titleMedium)
+                LinearProgressIndicator(progress = { travel.fraction }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                Text(
+                    "${formatDistance(travel.remainingMeters)} to go · calories train Agility on the way",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                Text("At ${game.location.name}", style = MaterialTheme.typography.titleMedium)
+                val plan = GameRules.plan(game)
+                Text(
+                    plan?.let {
+                        val source = if (it.jobIndex != null) "queue" else if (game.selectedActivityId == it.activity.id) "selected" else "auto"
+                        "Doing: ${it.activity.name} (${GameRules.trainedSkill(game, it.activity).displayName}, $source)"
+                    } ?: "Nothing to do here at your level.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Text(
+                "HP ${game.currentHp.toInt()} / ${game.maxHp}" + if (game.recovering) " · recovering" else "",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            LinearProgressIndicator(
+                progress = { (game.currentHp / game.maxHp).toFloat() },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextButton(onClick = onSync, enabled = !syncing) { Text(if (syncing) "Syncing…" else "Sync now") }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeBackDialog(s: Summary, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Nice") } },
+        title = { Text("Welcome back") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (s.totalKcal > 0) Text("Burned ${s.totalKcal.toInt()} kcal (${s.activeKcal.toInt()} active)")
+                if (s.distanceM > 0) Text("Moved ${formatDistance(s.distanceM)}")
+                s.arrivals.forEach { Text("Arrived at ${GameData.locations[it]?.name ?: it}") }
+                if (s.xp.isNotEmpty()) {
+                    Text("Experience", style = MaterialTheme.typography.labelLarge)
+                    s.xp.entries.sortedByDescending { it.value }.forEach { (skill, xp) ->
+                        val lvl = s.levelsReached[skill]?.let { " → level $it" } ?: ""
+                        Text("${skill.displayName}: +${"%,d".format(Locale.US, xp.toLong())} xp$lvl")
+                    }
+                }
+                if (s.items.isNotEmpty()) {
+                    Text("Items", style = MaterialTheme.typography.labelLarge)
+                    s.items.forEach { (id, qty) ->
+                        val dropped = s.groundItems[id]?.let { " ($it on the ground)" } ?: ""
+                        Text("${GameData.itemName(id)} × $qty$dropped")
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SetupCard(message: String, action: String, onClick: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text(message)
+            OutlinedButton(onClick = onClick, modifier = Modifier.padding(top = 8.dp)) { Text(action) }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.titleSmall, modifier = modifier.padding(top = 8.dp))
+}
+
+private fun formatCoins(coins: Long): String = "%,d coins".format(Locale.US, coins)
+
+private fun timeLeft(expiresAt: Long): String {
+    val mins = ((expiresAt - System.currentTimeMillis()) / 60_000).coerceAtLeast(0)
+    return if (mins >= 60) "${mins / 60}h left" else "${mins}m left"
+}
+
+private fun formatDistance(meters: Double): String {
+    val miles = meters / 1609.344
+    return if (miles >= 0.1) String.format(Locale.US, "%.2f mi", miles) else "${meters.toInt()} m"
+}

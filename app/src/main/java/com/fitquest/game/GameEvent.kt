@@ -79,6 +79,13 @@ sealed interface GameEvent {
         override val notify get() = true
     }
 
+    data class BuffExpired(val potionId: String) : GameEvent {
+        private val name get() = GameData.itemName(potionId)
+        override val title get() = "$name wore off"
+        override val body get() = "Drink another to keep the effect going."
+        override val notify get() = true
+    }
+
     data class JobComplete(val activityId: String) : GameEvent {
         private val name get() = GameData.activities[activityId]?.name ?: activityId
         override val title get() = "Job complete: $name"

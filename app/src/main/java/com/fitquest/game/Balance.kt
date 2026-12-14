@@ -81,6 +81,9 @@ object Balance {
     /** Repairs cost this fraction of the original materials and work. */
     const val REPAIR_FRACTION = 0.25
 
+    // ---- action log shown on the status card
+    const val RESULT_LOG_SIZE = 25
+
     // ---- welcome back
     const val WELCOME_BACK_AFTER_MS = 8L * 60 * 60 * 1000
 }

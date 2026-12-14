@@ -96,9 +96,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun enqueue(activityId: String, target: Long?) = edit { engine.enqueue(it, activityId, target) }
     fun removeJob(index: Int) = edit { engine.removeJob(it, index) }
     fun moveJobUp(index: Int) = edit { engine.moveJobUp(it, index) }
+    fun setJobTarget(index: Int, target: Long?) = edit { engine.setJobTarget(it, index, target) }
+
+    /** Debug builds: finish the current action/kill/build/trip immediately. */
+    fun devFinishCurrent() = viewModelScope.launch {
+        var events: List<GameEvent> = emptyList()
+        store.updateData { state ->
+            engine.devFinishCurrent(state, System.currentTimeMillis()).also { events = it.events }.state
+        }
+        if (events.isNotEmpty()) {
+            _status.update { s ->
+                s.copy(recentEvents = (events.filter { e -> e !is GameEvent.ItemsGained || e.notify } + s.recentEvents).take(30))
+            }
+        }
+    }
 
     // ---- items
     fun equip(itemId: String) = edit { engine.equip(it, itemId, System.currentTimeMillis()) }
+    fun drink(itemId: String) = edit { engine.drink(it, itemId) }
     fun deposit(itemId: String) = edit { engine.deposit(it, itemId) }
     fun depositAll() = edit { engine.depositAll(it) }
     fun withdraw(itemId: String) = edit { engine.withdraw(it, itemId) }

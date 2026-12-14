@@ -32,7 +32,30 @@ enum class Station(val displayName: String) {
 
 enum class ItemCategory {
     CURRENCY, ORE, LOG, BAR, SCRAP, COMPONENT, HIDE, RAW_FOOD, FOOD,
-    METAL_GEAR, WOOD_GEAR, LEATHER_GEAR, AMMO, JUNK,
+    METAL_GEAR, WOOD_GEAR, LEATHER_GEAR, AMMO, JUNK, POTION,
+}
+
+/**
+ * What drinking a potion does, for [durationEffort] effort (active kcal + resting kcal / 10).
+ * Potions in the same [group] replace each other (refresh); different groups stack.
+ */
+data class PotionEffect(
+    val itemId: String,
+    val group: String,
+    val durationEffort: Double,
+    /** Extra XP, as a fraction, for every skill in a category (0.1 = +10%). */
+    val xpBoost: Map<SkillCategory, Double> = emptyMap(),
+    /** Boosts to effective combat levels, like armor bonuses. */
+    val levelBoost: Map<Skill, Double> = emptyMap(),
+    /** Multiplies distance from real-world movement. */
+    val travelMultiplier: Double = 1.0,
+) {
+    val summary: String
+        get() = buildList {
+            xpBoost.forEach { (cat, f) -> add("+${(f * 100).toInt()}% ${cat.displayName.lowercase()} XP") }
+            levelBoost.forEach { (skill, b) -> add("${if (b >= 0) "+" else ""}${b.toInt()} ${skill.displayName}") }
+            if (travelMultiplier != 1.0) add("+${((travelMultiplier - 1) * 100).toInt()}% travel distance")
+        }.joinToString() + " for ${durationEffort.toInt()} effort"
 }
 
 @Serializable
@@ -229,6 +252,7 @@ object GameData {
     private val ammoList = mutableListOf<Ammo>()
     private val enemyList = mutableListOf<Enemy>()
     private val buildingList = mutableListOf<BuildingDef>()
+    private val potionList = mutableListOf<PotionEffect>()
 
     private fun item(
         id: String,
@@ -675,28 +699,126 @@ object GameData {
             activity(Activity("repair_${b.id}", "Repair ${b.name}", ActivityKind.BUILD, Skill.CONSTRUCTION, 1, 0.0, buildingId = b.id, repair = true))
         }
 
+        // ---------------------------------------------------------------- alchemy: herbs, secondaries, potions
+        // Herbs (Foraging), one per tier, spread across the map.
+        listOf(
+            Triple("bramblecap", "Bramblecap", 1) to 3,
+            Triple("silverthistle", "Silverthistle", 20) to 8,
+            Triple("riverreed", "Riverreed", 30) to 14,
+            Triple("frostbloom", "Frostbloom", 45) to 25,
+            Triple("emberroot", "Emberroot", 60) to 40,
+            Triple("duskpetal", "Duskpetal", 75) to 70,
+            Triple("voidmoss", "Voidmoss", 88) to 120,
+        ).forEachIndexed { i, (herb, value) ->
+            val (id, name, level) = herb
+            val tier = if (i == 0) 0 else i + 1 // sunleaf (tier 1) already exists
+            item(id, name, ItemCategory.COMPONENT, tier, value)
+            activity(
+                Activity(
+                    "${id}_patch", "$name patch", ActivityKind.GATHER, Skill.FORAGING, level, 10.0 + 8.0 * tier,
+                    outputs = listOf(Drop(id)),
+                )
+            )
+        }
+        // Secondaries: monster drops (added to drop tables below).
+        item("rat_tail", "Rat tail", ItemCategory.COMPONENT, 0, 2)
+        item("goblin_tooth", "Goblin tooth", ItemCategory.COMPONENT, 1, 4)
+        item("smoke_powder", "Smoke powder", ItemCategory.COMPONENT, 2, 12)
+        item("spider_venom", "Spider venom", ItemCategory.COMPONENT, 5, 40)
+        item("dragon_scale", "Dragon scale", ItemCategory.COMPONENT, 7, 120)
+        item("vial", "Empty vial", ItemCategory.COMPONENT, 0, 2)
+
+        /** A potion recipe: herb + secondary + vial at an alchemy lab (low tiers also over a campfire). */
+        fun potion(
+            id: String, name: String, level: Int, tier: Int, xp: Double, inputs: Map<String, Int>, effect: PotionEffect,
+        ) {
+            item(id, name, ItemCategory.POTION, tier)
+            potionList += effect
+            activity(
+                Activity(
+                    "brew_$id", "Brew ${name.lowercase()}", ActivityKind.PROCESS, Skill.ALCHEMY, level, xp,
+                    inputs = inputs + ("vial" to 1), outputs = listOf(Drop(id)),
+                    station = Station.ALCHEMY_LAB, campfireOk = tier <= 1, tier = tier,
+                    failOutputs = listOf(Drop("vial")), // the vial survives a botched brew
+                )
+            )
+        }
+        val gather = SkillCategory.GATHERING
+        val process = SkillCategory.PROCESSING
+        potion("foragers_draught", "Forager's draught", 1, 0, 20.0, mapOf("bramblecap" to 1),
+            PotionEffect("foragers_draught", "gather_xp", 300.0, xpBoost = mapOf(gather to 0.10)))
+        potion("strength_potion", "Strength potion", 5, 1, 30.0, mapOf("sunleaf" to 1, "rat_tail" to 1),
+            PotionEffect("strength_potion", "strength", 300.0, levelBoost = mapOf(Skill.STRENGTH to 3.0)))
+        potion("attack_potion", "Attack potion", 10, 1, 35.0, mapOf("sunleaf" to 1, "goblin_tooth" to 1),
+            PotionEffect("attack_potion", "attack", 300.0, levelBoost = mapOf(Skill.ATTACK to 3.0)))
+        potion("stride_tonic", "Stride tonic", 15, 1, 40.0, mapOf("sunleaf" to 1, "feather" to 3),
+            PotionEffect("stride_tonic", "travel", 400.0, travelMultiplier = 1.2))
+        potion("defense_potion", "Defense potion", 20, 2, 45.0, mapOf("silverthistle" to 1, "bones" to 2),
+            PotionEffect("defense_potion", "defense", 300.0, levelBoost = mapOf(Skill.DEFENSE to 3.0)))
+        potion("artisans_brew", "Artisan's brew", 25, 2, 50.0, mapOf("silverthistle" to 1, "sunleaf" to 1),
+            PotionEffect("artisans_brew", "process_xp", 500.0, xpBoost = mapOf(process to 0.10)))
+        potion("rangers_draught", "Ranger's draught", 30, 3, 60.0, mapOf("riverreed" to 1, "smoke_powder" to 1),
+            PotionEffect("rangers_draught", "ranged", 400.0, levelBoost = mapOf(Skill.RANGED to 4.0)))
+        potion("prospectors_elixir", "Prospector's elixir", 40, 4, 75.0, mapOf("frostbloom" to 1, "gold_ore" to 1),
+            PotionEffect("prospectors_elixir", "gather_xp", 600.0, xpBoost = mapOf(gather to 0.20)))
+        potion("warriors_draught", "Warrior's draught", 50, 5, 90.0, mapOf("frostbloom" to 1, "spider_venom" to 1),
+            PotionEffect("warriors_draught", "warrior", 500.0, levelBoost = mapOf(Skill.ATTACK to 6.0, Skill.STRENGTH to 6.0)))
+        potion("fortitude_elixir", "Fortitude elixir", 60, 6, 110.0, mapOf("emberroot" to 1, "dragon_scale" to 1),
+            PotionEffect("fortitude_elixir", "defense", 500.0, levelBoost = mapOf(Skill.DEFENSE to 6.0, Skill.AGILITY to 3.0)))
+        potion("wanderers_elixir", "Wanderer's elixir", 70, 6, 120.0, mapOf("duskpetal" to 1, "emberroot" to 1),
+            PotionEffect("wanderers_elixir", "travel", 1_000.0, travelMultiplier = 1.5))
+        potion("dragonfire_draught", "Dragonfire draught", 75, 7, 140.0, mapOf("duskpetal" to 1, "dragon_scale" to 1),
+            PotionEffect("dragonfire_draught", "ranged", 600.0, levelBoost = mapOf(Skill.RANGED to 8.0, Skill.STRENGTH to 6.0)))
+        potion("demons_fury", "Demon's fury", 85, 8, 160.0, mapOf("voidmoss" to 1, "demon_ichor" to 1),
+            PotionEffect("demons_fury", "warrior", 600.0,
+                levelBoost = mapOf(Skill.ATTACK to 8.0, Skill.STRENGTH to 8.0, Skill.DEFENSE to -4.0)))
+
+        // Tanning oil fills the gap in the hide ladder: leather -> tough leather -> studded leather.
+        item("tanning_oil", "Tanning oil", ItemCategory.COMPONENT, 3)
+        activity(
+            Activity(
+                "brew_tanning_oil", "Brew tanning oil", ActivityKind.PROCESS, Skill.ALCHEMY, 25, 40.0,
+                inputs = mapOf("riverreed" to 1, "bones" to 2, "vial" to 1), outputs = listOf(Drop("tanning_oil")),
+                station = Station.ALCHEMY_LAB, tier = 3, failOutputs = listOf(Drop("vial")),
+            )
+        )
+        activity(
+            Activity(
+                "harden_leather", "Harden leather", ActivityKind.PROCESS, Skill.CRAFTING, 25, 35.0,
+                inputs = mapOf(Hide.LEATHER.itemId to 1, "tanning_oil" to 1),
+                outputs = listOf(Drop(Hide.TOUGH_LEATHER.itemId)), station = Station.TANNERY, tier = 3,
+            )
+        )
+        activity(
+            Activity(
+                "stud_leather", "Stud leather", ActivityKind.PROCESS, Skill.CRAFTING, 35, 50.0,
+                inputs = mapOf(Hide.TOUGH_LEATHER.itemId to 1, ToolMaterial.IRON.nailsId to 5),
+                outputs = listOf(Drop(Hide.STUDDED_LEATHER.itemId)), station = Station.WORKBENCH, tier = 4,
+            )
+        )
+
         // ---------------------------------------------------------------- enemies
         listOf(
             Enemy("giant_rat", "Giant rat", 2, hp = 5, attack = 1, agility = 1, armor = 0, maxHit = 1, interval = 4.0,
-                drops = listOf(Drop("bones"))),
+                drops = listOf(Drop("bones"), Drop("rat_tail", 1, 0.5))),
             Enemy("cow", "Cow", 2, hp = 8, attack = 1, agility = 1, armor = 2, maxHit = 1, interval = 4.0,
                 drops = listOf(Drop("bones"), Drop(Hide.HIDE.itemId), Drop("raw_beef"))),
             Enemy("goblin", "Goblin", 5, hp = 8, attack = 3, agility = 3, armor = 4, maxHit = 1, interval = 3.0,
                 drops = listOf(
-                    Drop("bones"), Drop(COINS, 5, 0.5), Drop("copper_ore", 2, 0.10),
+                    Drop("bones"), Drop(COINS, 5, 0.5), Drop("goblin_tooth", 1, 0.4), Drop("copper_ore", 2, 0.10),
                     Drop("bronze_arrow", 5, 0.10), Drop("bronze_sword", 1, 0.02),
                 )),
             Enemy("bandit_archer", "Bandit archer", 18, hp = 18, attack = 15, agility = 12, armor = 10, maxHit = 3, interval = 2.4,
                 rangedAttacker = true,
                 drops = listOf(
-                    Drop("bones"), Drop(COINS, 15, 0.6), Drop("iron_arrow", 8, 0.25),
+                    Drop("bones"), Drop(COINS, 15, 0.6), Drop("smoke_powder", 1, 0.4), Drop("iron_arrow", 8, 0.25),
                     Drop("feather", 10, 0.3), Drop("fir_shortbow", 1, 0.02),
                 )),
             Enemy("giant_spider", "Giant spider", 45, hp = 45, attack = 40, agility = 35, armor = 40, maxHit = 7, interval = 2.4,
-                drops = listOf(Drop(Hide.SPIDERSILK.itemId, 1, 0.5), Drop(COINS, 40, 0.3))),
+                drops = listOf(Drop(Hide.SPIDERSILK.itemId, 1, 0.5), Drop("spider_venom", 1, 0.5), Drop(COINS, 40, 0.3))),
             Enemy("young_dragon", "Young dragon", 75, hp = 90, attack = 70, agility = 50, armor = 120, maxHit = 14, interval = 3.0,
                 rangedAttacker = true, // fire breath
-                drops = listOf(Drop("bones"), Drop(Hide.DRAGONHIDE.itemId), Drop(COINS, 200, 0.5))),
+                drops = listOf(Drop("bones"), Drop(Hide.DRAGONHIDE.itemId), Drop("dragon_scale", 1, 0.6), Drop(COINS, 200, 0.5))),
             Enemy("lesser_demon", "Lesser demon", 85, hp = 100, attack = 80, agility = 70, armor = 100, maxHit = 16, interval = 2.4,
                 drops = listOf(
                     Drop("bones"), Drop(COINS, 300, 0.5), Drop("demon_ichor", 1, 0.25), Drop(Hide.DEMONSKIN.itemId, 1, 0.10),
@@ -714,6 +836,7 @@ object GameData {
     val ammo: Map<String, Ammo> = ammoList.associateBy { it.itemId }
     val enemies: Map<String, Enemy> = enemyList.associateBy { it.id }
     val buildings: Map<String, BuildingDef> = buildingList.associateBy { it.id }
+    val potions: Map<String, PotionEffect> = potionList.associateBy { it.itemId }
 
     /**
      * Item values: raw items are set by hand; anything made is worth 1.2× its inputs (per unit of
@@ -746,14 +869,16 @@ object GameData {
         Location(
             "ashford", "Ashford", "A riverside town with a bank, forge and kitchens.", 0.0, 0.0,
             listOf("shrimp_spot", "scrapwood_tree", "flax_patch", "bird_snares"),
-            stations = mapOf(Station.FURNACE to 2, Station.ANVIL to 2, Station.RANGE to 2, Station.WORKBENCH to 2),
+            stations = mapOf(
+                Station.FURNACE to 2, Station.ANVIL to 2, Station.RANGE to 2, Station.WORKBENCH to 2, Station.ALCHEMY_LAB to 2,
+            ),
             shops = mapOf(ShopType.GENERAL to 1, ShopType.SMITHY to 1, ShopType.BAKERY to 1),
             hasBank = true, isTown = true, lotUnits = 12,
         ),
         Location(
             "brindle_hollow", "Brindle Hollow", "Copper and tin outcrops, light woods and some pests.", 600.0, 500.0,
             listOf(
-                "copper_rock", "tin_rock", "scrapwood_tree", "cedar_tree", "clay_pit",
+                "copper_rock", "tin_rock", "scrapwood_tree", "cedar_tree", "clay_pit", "bramblecap_patch",
                 "rabbit_warren", "bird_snares", "giant_rat", "goblin",
             ),
         ),
@@ -761,18 +886,20 @@ object GameData {
             "millbrook", "Millbrook", "A mill town on a trout stream, known for its tannery. Bandits lurk on the road.",
             -1_500.0, 900.0,
             listOf("trout_spot", "fir_tree", "teak_tree", "sunleaf_patch", "clay_pit", "deer_trail", "cow", "bandit_archer"),
-            stations = mapOf(Station.RANGE to 3, Station.WORKBENCH to 3, Station.TANNERY to 3, Station.SAWMILL to 3),
+            stations = mapOf(
+                Station.RANGE to 3, Station.WORKBENCH to 3, Station.TANNERY to 3, Station.SAWMILL to 3, Station.ALCHEMY_LAB to 3,
+            ),
             shops = mapOf(ShopType.GENERAL to 2, ShopType.BAKERY to 2, ShopType.BAR to 2),
             isTown = true, lotUnits = 10,
         ),
         Location(
             "ironvale", "Ironvale Quarry", "Iron and coal seams with a mining-camp furnace.", 2_000.0, 1_200.0,
-            listOf("iron_rock", "coal_rock", "stone_quarry", "fir_tree", "cow"),
+            listOf("iron_rock", "coal_rock", "stone_quarry", "fir_tree", "silverthistle_patch", "cow"),
             stations = mapOf(Station.FURNACE to 3),
         ),
         Location(
             "kestrel_harbor", "Kestrel Harbor", "A busy port with every kind of workshop.", -4_500.0, -3_000.0,
-            listOf("trout_spot", "oak_tree", "maple_tree"),
+            listOf("trout_spot", "oak_tree", "maple_tree", "riverreed_patch"),
             // Top-quality stations here until Construction lets players build their own.
             stations = mapOf(
                 Station.FURNACE to 8, Station.ANVIL to 8, Station.RANGE to 6, Station.WORKBENCH to 8,
@@ -784,13 +911,16 @@ object GameData {
         Location(
             "ember_peaks", "Ember Peaks", "High mountain seams of orichalcum and mithral, webbed with spider nests.",
             6_000.0, 4_000.0,
-            listOf("orichalcum_rock", "mithral_rock", "gold_rock", "coal_rock", "stone_quarry", "maple_tree", "hickory_tree", "giant_spider"),
+            listOf(
+                "orichalcum_rock", "mithral_rock", "gold_rock", "coal_rock", "stone_quarry", "maple_tree", "hickory_tree",
+                "frostbloom_patch", "emberroot_patch", "giant_spider",
+            ),
         ),
         Location(
             "dragons_maw", "Dragon's Maw", "Scorched badlands where the rarest ores surface.", 12_000.0, 8_000.0,
             listOf(
                 "adamantine_rock", "draconium_rock", "demonite_rock", "aetherite_rock",
-                "bloodwood_tree", "ebony_tree", "young_dragon", "lesser_demon",
+                "bloodwood_tree", "ebony_tree", "duskpetal_patch", "voidmoss_patch", "young_dragon", "lesser_demon",
             ),
             stations = mapOf(Station.ENCHANTING_ALTAR to 8),
         ),

@@ -52,6 +52,45 @@ object GameRules {
         return s.countOf(itemId) > 0 && s.levelOf(eq.equipSkill) >= eq.equipLevel
     }
 
+    // ---------------------------------------------------------------- current action progress
+
+    /** Progress toward finishing the current action: a label and 0..1. null when idle. */
+    data class ActionProgress(val label: String, val fraction: Float)
+
+    fun currentProgress(s: GameState): ActionProgress? {
+        val plan = plan(s) ?: return null
+        val a = plan.activity
+        return when (a.kind) {
+            ActivityKind.GATHER, ActivityKind.PROCESS -> {
+                val carry = (s.actionCarry[a.id] ?: 0.0).toFloat()
+                val next = a.outputs.firstOrNull()?.let { GameData.itemName(it.itemId) } ?: a.name
+                ActionProgress("Next $next: ${(carry * 100).toInt()}%", carry.coerceIn(0f, 1f))
+            }
+            ActivityKind.COMBAT -> {
+                val enemy = GameData.enemies[a.id] ?: return null
+                val hp = s.fight?.takeIf { it.enemyId == a.id }?.enemyHp ?: enemy.hp
+                ActionProgress("${enemy.name}: $hp/${enemy.hp} HP", 1f - hp.toFloat() / enemy.hp)
+            }
+            ActivityKind.BUILD -> {
+                val f = projectFor(s, a)?.fraction ?: 0f
+                ActionProgress("${if (a.repair) "Repaired" else "Built"}: ${(f * 100).toInt()}%", f)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- potions
+
+    /** XP multiplier from active potions for this skill's category (1.0 = none). */
+    fun xpMultiplier(s: GameState, skill: Skill): Double =
+        1.0 + s.buffs.sumOf { it.effect?.xpBoost?.get(skill.category) ?: 0.0 }
+
+    /** Effective-level boost from active potions (used in combat formulas). */
+    fun levelBoost(s: GameState, skill: Skill): Double =
+        s.buffs.sumOf { it.effect?.levelBoost?.get(skill) ?: 0.0 }
+
+    fun travelMultiplier(s: GameState): Double =
+        s.buffs.fold(1.0) { acc, b -> acc * (b.effect?.travelMultiplier ?: 1.0) }
+
     // ---------------------------------------------------------------- campfire
 
     fun usesCampfire(s: GameState, a: Activity): Boolean =

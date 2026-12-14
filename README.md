@@ -61,8 +61,23 @@ read from Health Connect powers the game. The full design is in **DESIGN.md**.
   - Moving home is a locked trip, and it can be cancelled for a refund.
   - Structures wear as you put in effort and can be repaired.
   - Your home is your respawn point.
+- **Alchemy.**
+  - Eight foraged herbs and monster-drop secondaries go into 13 potions: skill XP boosts, combat
+    level boosts and travel boosts.
+  - Effects last a set amount of effort. Potions in the same group refresh; different groups stack.
+  - Tanning oil makes tough and studded leather craftable.
 - **Tutorial quests.** Eight data-driven quests take you from wooden tools to smithing bronze tools.
   The active quest shows its progress at the top of the World tab.
+- **Status card:**
+  - A progress bar for the current action (next item, enemy HP or build %) and the job count.
+  - A collapsible log of the last 25 results, showing successes and failures along with what each
+    produced.
+- **Queueing:** a − n + stepper on every activity (long-press steps by 10). The amounts of queued
+  jobs can be changed in the Queue tab.
+- **Developer options (debug builds):**
+  - "Finish this action now": one gather or craft attempt with real failure rolls, one kill, the
+    rest of a build, or arriving from a trip.
+  - Travel distance scale.
 - **Welcome-back summary.** It appears after 8 or more hours away and covers calories, distance,
   arrivals, XP, levels and items (including dropped ones).
 - **Background sync** runs every 15 minutes and sends notifications for level-ups, arrivals,
@@ -70,7 +85,7 @@ read from Health Connect powers the game. The full design is in **DESIGN.md**.
 
 ## Not yet implemented
 
-- Farming, Alchemy, Enchanting, potions, town improvements and weekly goals.
+- Farming, Enchanting, town improvements and weekly goals.
 
 ## Project layout
 

@@ -534,16 +534,72 @@ armor factor = 1 + enemyArmor / (enemyArmor + 200)   on a hit
 
 ---
 
-## 10. Potions and buffs
+## 10. Alchemy, potions and buffs
 
-Potions last for an amount of **effort**, using the same weighting as XP:
+**Ingredients** come from Foraging (herbs), monster drops (secondaries), or both. Every potion uses
+an herb plus a secondary or a second herb, plus an empty vial. Vials are sold at general stores.
 
-`effort = active kcal + resting kcal / 10`
+**Herbs**
 
-- Example: "+10% Mining XP for 500 effort" lasts 500 active kcal, or 5,000 resting kcal, or any mix.
-- Drinking a potion of a type that's already active **refreshes** its duration; it doesn't stack.
-- Buffs of different types stack with each other.
-- Buffs keep ticking down while travelling. A travel or Agility potion would make sense there.
+| Herb | Foraging level | Where |
+|---|---|---|
+| Bramblecap | 1 | Brindle Hollow |
+| Sunleaf | 5 | Millbrook |
+| Silverthistle | 20 | Ironvale |
+| Riverreed | 30 | Kestrel Harbor |
+| Frostbloom | 45 | Ember Peaks |
+| Emberroot | 60 | Ember Peaks |
+| Duskpetal | 75 | Dragon's Maw |
+| Voidmoss | 88 | Dragon's Maw |
+
+**Secondaries**
+
+| Secondary | Source |
+|---|---|
+| Rat tail | Giant rats |
+| Goblin tooth | Goblins |
+| Smoke powder | Bandit archers |
+| Spider venom | Giant spiders |
+| Dragon scale | Young dragons |
+| Demon ichor | Lesser demons |
+| Bones, feathers, gold ore | Existing sources |
+
+**Potions**
+
+All last a set amount of effort (`active kcal + resting kcal / 10`).
+
+| Potion | Alchemy | Ingredients | Effect | Effort |
+|---|---|---|---|---|
+| Forager's draught | 1 | Bramblecap | +10% gathering XP | 300 |
+| Strength potion | 5 | Sunleaf, rat tail | +3 Strength | 300 |
+| Attack potion | 10 | Sunleaf, goblin tooth | +3 Attack | 300 |
+| Stride tonic | 15 | Sunleaf, 3 feathers | +20% travel distance | 400 |
+| Defense potion | 20 | Silverthistle, 2 bones | +3 Defense | 300 |
+| Artisan's brew | 25 | Silverthistle, sunleaf | +10% processing XP | 500 |
+| Ranger's draught | 30 | Riverreed, smoke powder | +4 Ranged | 400 |
+| Prospector's elixir | 40 | Frostbloom, gold ore | +20% gathering XP | 600 |
+| Warrior's draught | 50 | Frostbloom, spider venom | +6 Attack, +6 Strength | 500 |
+| Fortitude elixir | 60 | Emberroot, dragon scale | +6 Defense, +3 Agility | 500 |
+| Wanderer's elixir | 70 | Duskpetal, emberroot | +50% travel distance | 1,000 |
+| Dragonfire draught | 75 | Duskpetal, dragon scale | +8 Ranged, +6 Strength | 600 |
+| Demon's fury | 85 | Voidmoss, demon ichor | +8 Attack, +8 Strength, −4 Defense | 600 |
+
+**Rules**
+
+- **Groups:** potions in the same group replace each other and refresh the duration (for
+  example, Forager's draught and Prospector's elixir). Different groups stack.
+- **Level boosts** add to effective combat levels, like armor bonuses.
+- **XP boosts** multiply the XP your calories earn for every skill in that category.
+- **Travel boosts** stretch real distance moved. The welcome-back summary still shows the real distance.
+- **Where to brew:** at an alchemy lab (Ashford quality 2, Millbrook 3, Kestrel Harbor 6, or a home
+  Study). Tier 0–1 potions can also be brewed over a campfire.
+- A failed brew loses the ingredients but keeps the vial.
+- Potions are drunk from the Items tab. Active effects and the effort left on each show on the status card.
+
+**Tanning oil** (Alchemy 25: riverreed, 2 bones, vial) completes the hide ladder:
+
+- Leather + tanning oil → tough leather (tannery, Crafting 25).
+- Tough leather + 5 iron nails → studded leather (workbench, Crafting 35).
 
 ---
 

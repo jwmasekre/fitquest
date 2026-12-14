@@ -63,9 +63,10 @@ object CombatMath {
             .mapNotNull { GameRules.equippedGear(s, it) }
     }
 
-    /** Skill level plus armor bonuses (demonite, aetherite, demonskin). Never below 1. */
+    /** Skill level plus armor bonuses (demonite, aetherite, demonskin) and potions. Never below 1. */
     fun effectiveLevel(s: GameState, skill: Skill): Double =
-        (s.levelOf(skill) + armorPieces(s).sumOf { it.levelBonus[skill] ?: 0.0 }).coerceAtLeast(1.0)
+        (s.levelOf(skill) + armorPieces(s).sumOf { it.levelBonus[skill] ?: 0.0 } + GameRules.levelBoost(s, skill))
+            .coerceAtLeast(1.0)
 
     fun playerStats(s: GameState, ammo: Ammo?): PlayerCombatStats {
         val weapon = GameRules.equippedGear(s, EquipSlot.WEAPON)

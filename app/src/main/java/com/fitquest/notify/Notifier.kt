@@ -58,6 +58,7 @@ class Notifier(private val context: Context) {
         is GameEvent.HomeMoved -> 8_000
         is GameEvent.Kills -> 9_000
         is GameEvent.QuestComplete -> 10_000
+        is GameEvent.BuffExpired -> 11_000 + Math.floorMod(event.potionId.hashCode(), 1_000)
     }
 
     companion object {

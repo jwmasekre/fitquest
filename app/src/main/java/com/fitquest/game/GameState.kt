@@ -20,6 +20,8 @@ data class GameState(
     val queue: List<Job> = emptyList(),
     val meleeStyle: CombatStyle = CombatStyle.LIGHT,
     val rangedStyle: CombatStyle = CombatStyle.MEDIUM,
+    /** The most recent action outcomes (newest last), for the status card. */
+    val recentResults: List<ActionResult> = emptyList(),
     /** Fractional progress toward the next action, keyed by activity id. */
     val actionCarry: Map<String, Double> = emptyMap(),
     /** Campfire actions left on the current fire. */
@@ -52,6 +54,10 @@ data class GameState(
     val projects: List<Project> = emptyList(),
     /** A home move in progress (locked trip). */
     val move: Move? = null,
+
+    // ---- potions
+    /** Active potion effects, each with the effort left before it wears off. */
+    val buffs: List<Buff> = emptyList(),
 
     // ---- developer options (debug builds only)
     /** Multiplies every new trip's distance. 1.0 = real distances. */
@@ -146,6 +152,15 @@ data class Project(
     val repair: Boolean = false,
 ) {
     val fraction: Float get() = if (workTotal <= 0) 1f else (workDone / workTotal).toFloat().coerceIn(0f, 1f)
+}
+
+/** One action's outcome: what was attempted, whether it worked, and what it produced. */
+@Serializable
+data class ActionResult(val activityId: String, val ok: Boolean, val items: Map<String, Long> = emptyMap())
+
+@Serializable
+data class Buff(val potionId: String, val effortLeft: Double) {
+    val effect: PotionEffect? get() = GameData.potions[potionId]
 }
 
 @Serializable

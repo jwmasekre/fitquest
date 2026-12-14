@@ -1,6 +1,8 @@
 package com.fitquest.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -41,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.HealthConnectClient
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -109,7 +112,7 @@ fun MainScreen(
             } else if (!status.hasPermissions) {
                 item { SetupCard("Allow FitQuest to read calories, distance and workouts.", "Grant access", onRequestHealthPermissions) }
             }
-            item { StatusCard(game, status.syncing, onSync = { vm.refresh() }) }
+            item(key = "status") { StatusCard(game, status.syncing, onSync = { vm.refresh() }, vm, sections, isDebug) }
 
             when (MainTab.entries[tab]) {
                 MainTab.WORLD -> worldTab(game, status, vm, sections, isDebug)
@@ -371,14 +374,16 @@ private fun ActivityRow(game: GameState, a: com.fitquest.game.Activity, vm: Main
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text(a.name + if (selected) "  ✓" else "")
             Text(detail, style = MaterialTheme.typography.bodySmall)
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { vm.selectActivity(a.id) }, enabled = blocker == null && !selected) { Text("Do") }
                 if (a.kind == ActivityKind.BUILD) {
                     TextButton(onClick = { vm.enqueue(a.id, 1) }) { Text("Queue") }
                 } else {
-                    TextButton(onClick = { vm.enqueue(a.id, 10) }) { Text("Queue 10") }
+                    var qty by rememberSaveable(a.id) { mutableIntStateOf(1) }
+                    QuantityStepper(qty, onChange = { qty = it })
+                    TextButton(onClick = { vm.enqueue(a.id, qty.toLong()) }) { Text("Queue") }
                     TextButton(onClick = { vm.enqueue(a.id, null) }) {
-                        Text(if (a.kind == ActivityKind.PROCESS) "Queue all" else "Queue ∞")
+                        Text(if (a.kind == ActivityKind.PROCESS) "All" else "∞")
                     }
                 }
             }
@@ -577,8 +582,11 @@ private fun LazyListScope.itemsTab(game: GameState, vm: MainViewModel) {
     items(game.inventory.entries.sortedBy { GameData.itemName(it.key) }, key = { "inv_" + it.key }) { (id, qty) ->
         val item = GameData.items[id]
         val sellFor = item?.takeIf { GameRules.canSell(game, id) }?.let { GameData.sellPrice(it) }
-        ItemRow(GameData.itemName(id), qty, price = sellFor?.let { "sells ${formatCoins(it)}" }) {
+        val note = listOfNotNull(GameData.potions[id]?.summary, sellFor?.let { "sells ${formatCoins(it)}" })
+            .joinToString(" · ").ifEmpty { null }
+        ItemRow(GameData.itemName(id), qty, price = note) {
             if (GameRules.canEquip(game, id)) TextButton(onClick = { vm.equip(id) }) { Text("Equip") }
+            if (id in GameData.potions) TextButton(onClick = { vm.drink(id) }) { Text("Drink") }
             if (atBank) TextButton(onClick = { vm.deposit(id) }) { Text("Deposit") }
             if (sellFor != null) TextButton(onClick = { vm.sell(id) }) { Text("Sell all") }
         }
@@ -652,8 +660,19 @@ private fun LazyListScope.queueTab(game: GameState, vm: MainViewModel) {
                         (if (!running && blocker != null) " · skipped: $blocker" else ""),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Row {
-                    TextButton(onClick = { vm.moveJobUp(i) }, enabled = i > 0) { Text("Move up") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val target = job.target
+                    if (target != null) {
+                        QuantityStepper(
+                            target.toInt(),
+                            onChange = { vm.setJobTarget(i, it.toLong()) },
+                            min = (job.done + 1).toInt(),
+                        )
+                        TextButton(onClick = { vm.setJobTarget(i, null) }) { Text("∞") }
+                    } else {
+                        TextButton(onClick = { vm.setJobTarget(i, job.done + 1) }) { Text("Set amount") }
+                    }
+                    TextButton(onClick = { vm.moveJobUp(i) }, enabled = i > 0) { Text("Up") }
                     TextButton(onClick = { vm.removeJob(i) }) { Text("Remove") }
                 }
             }
@@ -663,8 +682,77 @@ private fun LazyListScope.queueTab(game: GameState, vm: MainViewModel) {
 
 // ============================================================================ shared
 
+/** − n + stepper. Tap to change by 1; long-press to change by 10. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StatusCard(game: GameState, syncing: Boolean, onSync: () -> Unit) {
+private fun QuantityStepper(value: Int, onChange: (Int) -> Unit, min: Int = 1) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "−",
+            Modifier
+                .combinedClickable(
+                    enabled = value > min,
+                    onClick = { onChange((value - 1).coerceAtLeast(min)) },
+                    onLongClick = { onChange((value - 10).coerceAtLeast(min)) },
+                )
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.titleMedium,
+            color = if (value > min) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        )
+        Text("$value", Modifier.width(36.dp), style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+        Text(
+            "+",
+            Modifier
+                .combinedClickable(
+                    onClick = { onChange(value + 1) },
+                    onLongClick = { onChange(value + 10) },
+                )
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+/** Collapsible list of the last few action outcomes, newest first. */
+@Composable
+private fun ResultsLog(game: GameState, sections: Sections) {
+    val results = game.recentResults
+    if (results.isEmpty()) return
+    val ok = results.count { it.ok }
+    val open = sections.isOpen("results", false)
+    Row(
+        Modifier.fillMaxWidth().clickable { sections.toggle("results", false) }.padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (open) "▾" else "▸", Modifier.width(20.dp))
+        Text(
+            "Last ${results.size} results: $ok succeeded, ${results.size - ok} failed",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (open) {
+        results.asReversed().forEach { r ->
+            val name = GameData.activities[r.activityId]?.name ?: r.activityId
+            val items = r.items.entries.joinToString { (id, q) -> if (q == 1L) GameData.itemName(id) else "${GameData.itemName(id)} ×$q" }
+            Text(
+                (if (r.ok) "✓ " else "✗ ") + name + if (items.isNotEmpty()) " → $items" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (r.ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusCard(
+    game: GameState,
+    syncing: Boolean,
+    onSync: () -> Unit,
+    vm: MainViewModel,
+    sections: Sections,
+    isDebug: Boolean,
+) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             val travel = game.travel
@@ -685,7 +773,24 @@ private fun StatusCard(game: GameState, syncing: Boolean, onSync: () -> Unit) {
                     } ?: "Nothing to do here at your level.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                plan?.jobIndex?.let { i ->
+                    val job = game.queue[i]
+                    Text(
+                        "Job: ${job.done}${job.target?.let { " / $it" } ?: " done (until it can't)"}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                GameRules.currentProgress(game)?.let { p ->
+                    LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                    Text(p.label, style = MaterialTheme.typography.bodySmall)
+                }
             }
+            if (isDebug && (game.isTravelling || GameRules.plan(game) != null)) {
+                OutlinedButton(onClick = { vm.devFinishCurrent() }, modifier = Modifier.padding(top = 6.dp)) {
+                    Text(if (game.isTravelling) "Dev: arrive now" else "Dev: finish this action now")
+                }
+            }
+            ResultsLog(game, sections)
             Text(
                 "HP ${game.currentHp.toInt()} / ${game.maxHp}" + if (game.recovering) " · recovering" else "",
                 style = MaterialTheme.typography.bodySmall,
@@ -695,6 +800,12 @@ private fun StatusCard(game: GameState, syncing: Boolean, onSync: () -> Unit) {
                 progress = { (game.currentHp / game.maxHp).toFloat() },
                 modifier = Modifier.fillMaxWidth(),
             )
+            game.buffs.forEach { buff ->
+                Text(
+                    "${GameData.itemName(buff.potionId)}: ${buff.effect?.summary?.substringBefore(" for ") ?: ""} · ${buff.effortLeft.toInt()} effort left",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             TextButton(onClick = onSync, enabled = !syncing) { Text(if (syncing) "Syncing…" else "Sync now") }
         }
     }

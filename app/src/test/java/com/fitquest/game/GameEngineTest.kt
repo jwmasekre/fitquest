@@ -612,3 +612,138 @@ class DevOptionsTest {
         assertEquals(fraction, s.travel!!.fraction, 1e-6f)
     }
 }
+
+class AlchemyTest {
+    private val engine = GameEngine(Random(9))
+
+    private fun withLevel(skill: Skill, level: Int) =
+        GameState.defaultXp() + (skill to XpTable.xpForLevel(level).toDouble())
+
+    @Test fun everyPotionIsBrewableFromForagedOrDroppedIngredients() {
+        val gathered = GameData.activities.values.filter { it.kind == ActivityKind.GATHER }.flatMap { a -> a.outputs.map { it.itemId } }
+        val dropped = GameData.enemies.values.flatMap { e -> e.drops.map { it.itemId } }
+        val placed = GameData.locations.values.flatMap { it.activityIds }.toSet()
+        GameData.potions.keys.forEach { id ->
+            val recipe = GameData.activities.getValue("brew_$id")
+            assertEquals(Skill.ALCHEMY, recipe.skill)
+            // Every non-vial ingredient comes from foraging, monster drops or other gathering.
+            (recipe.inputs.keys - "vial").forEach { input ->
+                assertTrue("$id needs $input, which nothing gathers or drops", input in gathered || input in dropped)
+            }
+        }
+        GameData.activities.values.filter { it.id.endsWith("_patch") }.forEach {
+            assertTrue("${it.id} isn't placed anywhere", it.id in placed)
+        }
+    }
+
+    @Test fun toughAndStuddedLeatherAreNowCraftable() {
+        val made = GameData.activities.values.flatMap { a -> a.outputs.map { it.itemId } }.toSet()
+        assertTrue(Hide.TOUGH_LEATHER.itemId in made)
+        assertTrue(Hide.STUDDED_LEATHER.itemId in made)
+    }
+
+    @Test fun brewAtTheAshfordLab() {
+        val s0 = GameState(
+            locationId = "ashford", xp = withLevel(Skill.ALCHEMY, 30), lastOpenedEpochMs = NOW,
+            inventory = mapOf("bramblecap" to 5L, "vial" to 5L), queue = listOf(Job("brew_foragers_draught", 5)),
+        )
+        val s = engine.applyEnergy(s0, 500.0, 500.0, 0.0, NOW).state
+        assertEquals(5L, s.countOf("foragers_draught"))
+        assertEquals(0L, s.countOf("vial"))
+    }
+
+    @Test fun sameGroupRefreshesDifferentGroupsStack() {
+        var s = GameState(inventory = mapOf("foragers_draught" to 2L, "attack_potion" to 1L))
+        s = engine.drink(s, "foragers_draught")
+        s = s.copy(buffs = s.buffs.map { it.copy(effortLeft = 50.0) }) // mostly used up
+        s = engine.drink(s, "foragers_draught")
+        assertEquals(listOf(Buff("foragers_draught", 300.0)), s.buffs) // refreshed, not stacked
+        s = engine.drink(s, "attack_potion")
+        assertEquals(2, s.buffs.size)
+        assertEquals(4.0, CombatMath.effectiveLevel(s, Skill.ATTACK), 1e-9) // level 1 + 3
+    }
+
+    @Test fun gatheringXpBoostAndWearingOff() {
+        val base = GameState(locationId = "brindle_hollow", selectedActivityId = "copper_rock", lastOpenedEpochMs = NOW)
+        val plain = engine.applyEnergy(base, 300.0, 300.0, 0.0, NOW).state
+        val r = engine.applyEnergy(base.copy(buffs = listOf(Buff("foragers_draught", 300.0))), 300.0, 300.0, 0.0, NOW)
+        assertEquals(plain.xpOf(Skill.MINING) * 1.1, r.state.xpOf(Skill.MINING), 1e-6)
+        assertTrue(r.state.buffs.isEmpty()) // 300 effort used up
+        assertTrue(r.events.any { it is GameEvent.BuffExpired })
+    }
+
+    @Test fun strideTonicStretchesDistance() {
+        val s0 = engine.startTravel(GameState(buffs = listOf(Buff("stride_tonic", 400.0))), "brindle_hollow")
+        val s = engine.applyEnergy(s0, 0.0, 0.0, 100.0, NOW).state
+        assertEquals(120.0, s.travel!!.progressMeters, 1e-9)
+    }
+}
+
+class QualityOfLifeTest {
+    private val engine = GameEngine(Random(21))
+
+    @Test fun devFinishGathersExactlyOne() {
+        val s0 = GameState(locationId = "brindle_hollow", selectedActivityId = "copper_rock", lastOpenedEpochMs = NOW)
+        val s = engine.devFinishCurrent(s0, NOW).state
+        assertEquals(1L, s.countOf("copper_ore"))
+        assertEquals(listOf(ActionResult("copper_rock", true, mapOf("copper_ore" to 1L))), s.recentResults)
+        assertEquals(17.5, s.xpOf(Skill.MINING), 1e-3)
+    }
+
+    @Test fun devFinishMakesOneAttemptIncludingFailure() {
+        var s = GameState(
+            locationId = "ashford", lastOpenedEpochMs = NOW,
+            inventory = mapOf("copper_ore" to 20L, "tin_ore" to 20L), queue = listOf(Job("smelt_bronze", 20)),
+        )
+        repeat(20) { s = engine.devFinishCurrent(s, NOW).state }
+        val bars = s.countOf("bronze_bar")
+        val scrap = s.countOf("bronze_scrap")
+        assertEquals(20L, bars + scrap) // one attempt per press
+        assertEquals(20, s.recentResults.size)
+        assertEquals(scrap.toInt(), s.recentResults.count { !it.ok }) // failures logged as failures (40% here)
+    }
+
+    @Test fun devFinishKillsOneEnemyAndArrivesOnTrips() {
+        val fight = GameState(locationId = "brindle_hollow", selectedActivityId = "giant_rat", lastOpenedEpochMs = NOW)
+        val after = engine.devFinishCurrent(fight, NOW).state
+        assertEquals(1L, after.countOf("bones"))
+        assertEquals("giant_rat", after.recentResults.single().activityId)
+
+        val trip = engine.startTravel(GameState(), "dragons_maw")
+        val r = engine.devFinishCurrent(trip, NOW)
+        assertEquals("dragons_maw", r.state.locationId)
+        assertTrue(r.events.any { it is GameEvent.Arrived })
+    }
+
+    @Test fun devFinishCompletesABuild() {
+        val s0 = GameState(
+            locationId = "ashford", home = Home("ashford"), selectedActivityId = "build_house", lastOpenedEpochMs = NOW,
+            inventory = mapOf("scrapwood_plank" to 20L, "bronze_nails" to 15L, "clay" to 10L),
+        )
+        assertTrue(engine.devFinishCurrent(s0, NOW).state.home!!.hasHouse)
+    }
+
+    @Test fun resultsLogKeepsTheLast25() {
+        val s0 = GameState(locationId = "brindle_hollow", selectedActivityId = "copper_rock", lastOpenedEpochMs = NOW)
+        val s = engine.applyEnergy(s0, 1_000.0, 1_000.0, 0.0, NOW).state // 137 ores
+        assertEquals(Balance.RESULT_LOG_SIZE, s.recentResults.size)
+        assertTrue(s.recentResults.all { it.ok && it.activityId == "copper_rock" })
+    }
+
+    @Test fun jobTargetsAdjustButNeverBelowDone() {
+        val s0 = GameState(queue = listOf(Job("copper_rock", target = 5, done = 3)))
+        assertEquals(9L, engine.setJobTarget(s0, 0, 9).queue[0].target)
+        assertEquals(4L, engine.setJobTarget(s0, 0, 1).queue[0].target)
+        assertNull(engine.setJobTarget(s0, 0, null).queue[0].target)
+    }
+
+    @Test fun progressShowsHowFarIntoTheNextAction() {
+        val s = GameState(
+            locationId = "brindle_hollow", selectedActivityId = "copper_rock",
+            actionCarry = mapOf("copper_rock" to 0.4),
+        )
+        val p = GameRules.currentProgress(s)!!
+        assertEquals(0.4f, p.fraction, 1e-6f)
+        assertEquals("Next Copper ore: 40%", p.label)
+    }
+}

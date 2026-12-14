@@ -31,7 +31,8 @@ class GameEngine(private val rng: Random = Random.Default) {
     ): EngineResult {
         val active = activeKcal.coerceAtLeast(0.0)
         val resting = (totalKcal - active).coerceAtLeast(0.0)
-        val dist = distanceM.coerceAtLeast(0.0)
+        val realDist = distanceM.coerceAtLeast(0.0)
+        val dist = realDist * GameRules.travelMultiplier(state) // stride potions stretch each step
         val events = mutableListOf<GameEvent>()
 
         var s = pruneGround(state, nowMs)
@@ -39,7 +40,7 @@ class GameEngine(private val rng: Random = Random.Default) {
             sinceLastOpen = s.sinceLastOpen.copy(
                 totalKcal = s.sinceLastOpen.totalKcal + resting + active,
                 activeKcal = s.sinceLastOpen.activeKcal + active,
-                distanceM = s.sinceLastOpen.distanceM + dist,
+                distanceM = s.sinceLastOpen.distanceM + realDist,
             )
         )
 
@@ -52,13 +53,14 @@ class GameEngine(private val rng: Random = Random.Default) {
         val travel = s.travel
         if (travel != null) {
             val travelShare = if (dist > travel.remainingMeters && dist > 0.0) travel.remainingMeters / dist else 1.0
-            s = addXp(s, Skill.AGILITY, baseXp * travelShare, events)
+            s = addXp(s, Skill.AGILITY, baseXp * travelShare * GameRules.xpMultiplier(s, Skill.AGILITY), events)
             s = heal(s, baseXp * travelShare * Balance.COMBAT_SECONDS_PER_XP)
             budget = baseXp * (1.0 - travelShare)
             s = advanceTravel(s, dist, events)
         }
 
         if (!s.isTravelling && budget > 0.0) s = spend(s, budget, nowMs, events)
+        s = wearOffBuffs(s, active + resting / Balance.ACTIVE_MULTIPLIER, events) // after: the effects applied to this chunk
         return progressQuests(s, events, nowMs)
     }
 
@@ -136,6 +138,13 @@ class GameEngine(private val rng: Random = Random.Default) {
     fun removeJob(state: GameState, index: Int): GameState =
         if (index !in state.queue.indices) state
         else state.copy(queue = state.queue.filterIndexed { i, _ -> i != index })
+
+    /** Change a queued job's target. null = until it can't. Never below what's already done + 1. */
+    fun setJobTarget(state: GameState, index: Int, target: Long?): GameState {
+        val job = state.queue.getOrNull(index) ?: return state
+        val t = target?.coerceAtLeast(job.done + 1)
+        return state.copy(queue = state.queue.mapIndexed { i, j -> if (i == index) j.copy(target = t) else j })
+    }
 
     fun moveJobUp(state: GameState, index: Int): GameState {
         if (index !in 1..state.queue.lastIndex) return state
@@ -248,6 +257,66 @@ class GameEngine(private val rng: Random = Random.Default) {
         return tearDown(state, place, def.group, nowMs, mutableListOf())
     }
 
+    // ---- developer tools
+
+    /**
+     * Debug builds: finish the current thing right now, as if just enough calories were burned.
+     * One gather/craft action (failure chance included), one kill, the rest of a build, or the
+     * rest of a trip. XP is awarded as normal for the work done.
+     */
+    fun devFinishCurrent(state: GameState, nowMs: Long): EngineResult {
+        val events = mutableListOf<GameEvent>()
+        var s = state
+        val travel = s.travel
+        if (travel != null) {
+            s = advanceTravel(s, travel.remainingMeters + 1e-6, events)
+            return progressQuests(s, events, nowMs)
+        }
+        val plan = GameRules.plan(s) ?: return EngineResult(s, events)
+        val a = plan.activity
+        s = when (a.kind) {
+            ActivityKind.GATHER, ActivityKind.PROCESS -> {
+                val carry = s.actionCarry[a.id] ?: 0.0
+                val budget = (1.0 - carry) * a.xpPerAction / GameRules.gearMultiplier(s, a) + 1e-6
+                spend(s, budget, nowMs, events)
+            }
+            ActivityKind.COMBAT -> {
+                val job = plan.jobIndex?.let { s.queue[it] }
+                fight(s, a, job, plan.jobIndex, budget = 100_000.0, nowMs, events, killLimit = 1).state
+            }
+            ActivityKind.BUILD -> {
+                val def = GameData.buildings.getValue(a.buildingId!!)
+                val remaining = GameRules.projectFor(s, a)?.let { it.workTotal - it.workDone }
+                    ?: if (a.repair) def.workXp * Balance.REPAIR_FRACTION else def.workXp
+                spend(s, remaining + 1e-6, nowMs, events)
+            }
+        }
+        return progressQuests(s, events, nowMs)
+    }
+
+    private fun logResults(s: GameState, results: List<ActionResult>): GameState =
+        if (results.isEmpty()) s else s.copy(recentResults = (s.recentResults + results).takeLast(Balance.RESULT_LOG_SIZE))
+
+    // ---- potions
+
+    /** Drink a potion from the inventory. Same group refreshes; different groups stack. */
+    fun drink(state: GameState, itemId: String): GameState {
+        val effect = GameData.potions[itemId] ?: return state
+        if (state.countOf(itemId) <= 0) return state
+        val others = state.buffs.filterNot { it.effect?.group == effect.group }
+        return state.copy(
+            inventory = removeItems(state.inventory, mapOf(itemId to 1L)),
+            buffs = others + Buff(itemId, effect.durationEffort),
+        )
+    }
+
+    private fun wearOffBuffs(s: GameState, effort: Double, events: MutableList<GameEvent>): GameState {
+        if (s.buffs.isEmpty() || effort <= 0.0) return s
+        val (left, gone) = s.buffs.map { it.copy(effortLeft = it.effortLeft - effort) }.partition { it.effortLeft > 0.0 }
+        gone.forEach { events += GameEvent.BuffExpired(it.potionId) }
+        return s.copy(buffs = left)
+    }
+
     // ---- quests
 
     /**
@@ -346,7 +415,8 @@ class GameEngine(private val rng: Random = Random.Default) {
             }
             budget -= used
 
-            s = addXp(s, GameRules.trainedSkill(s, a), used * mult, events)
+            val skill = GameRules.trainedSkill(s, a)
+            s = addXp(s, skill, used * mult * GameRules.xpMultiplier(s, skill), events)
             s = heal(s, used * Balance.COMBAT_SECONDS_PER_XP)
             s = s.copy(actionCarry = s.actionCarry + (a.id to newCarry))
             if (done > 0) s = performActions(s, a, done, nowMs, events)
@@ -372,10 +442,11 @@ class GameEngine(private val rng: Random = Random.Default) {
         budget: Double,
         nowMs: Long,
         events: MutableList<GameEvent>,
+        killLimit: Long = Long.MAX_VALUE,
     ): SpendOutcome {
         val enemy = GameData.enemies.getValue(a.id)
         val offered = budget * Balance.COMBAT_SECONDS_PER_XP
-        val r = combat.run(state, enemy, offered, job?.remaining ?: Long.MAX_VALUE)
+        val r = combat.run(state, enemy, offered, minOf(job?.remaining ?: Long.MAX_VALUE, killLimit))
         val used = (r.seconds / Balance.COMBAT_SECONDS_PER_XP).coerceIn(0.0, budget)
 
         var s = state.copy(
@@ -383,9 +454,18 @@ class GameEngine(private val rng: Random = Random.Default) {
             hpMissing = r.hpMissing,
             fight = r.fight,
         )
-        s = addXp(s, GameRules.trainedSkill(s, a), used * GameRules.gearMultiplier(s, a), events)
+        val skill = GameRules.trainedSkill(s, a)
+        s = addXp(s, skill, used * GameRules.gearMultiplier(s, a) * GameRules.xpMultiplier(s, skill), events)
         s = addXp(s, Skill.HEALTH, r.damageTaken * Balance.HEALTH_PER_DAMAGE_TAKEN, events, cascade = false)
         if (r.kills > 0) events += GameEvent.Kills(enemy.id, r.kills)
+        s = logResults(
+            s,
+            // Drops aren't tracked per kill; a single kill (e.g. the dev action) shows its drops.
+            List(minOf(r.kills, Balance.RESULT_LOG_SIZE.toLong()).toInt()) {
+                ActionResult(enemy.id, true, if (r.kills == 1L) r.drops else emptyMap())
+            } +
+                if (r.defeated) listOf(ActionResult(enemy.id, false)) else emptyList(),
+        )
         s = addItems(s, r.drops, nowMs, events)
         if (jobIndex != null) s = advanceJob(s, jobIndex, r.kills, events)
         if (r.defeated) s = defeat(s, enemy, events)
@@ -454,7 +534,7 @@ class GameEngine(private val rng: Random = Random.Default) {
         }
         val remaining = project.workTotal - project.workDone
         val used = min(budget, remaining)
-        s = addXp(s, Skill.CONSTRUCTION, used, events)
+        s = addXp(s, Skill.CONSTRUCTION, used * GameRules.xpMultiplier(s, Skill.CONSTRUCTION), events)
         s = heal(s, used * Balance.COMBAT_SECONDS_PER_XP)
         val others = s.projects.filterNot { it.buildingId == project.buildingId && it.locationId == place && it.repair == project.repair }
         if (used >= remaining - 1e-9) {
@@ -465,6 +545,7 @@ class GameEngine(private val rng: Random = Random.Default) {
                 updateStructures(s, place) { list -> list + Structure(def.id) }
             }
             events += GameEvent.BuildingComplete(def.id, a.repair)
+            s = logResults(s, listOf(ActionResult(a.id, true)))
             if (jobIndex != null) s = advanceJob(s, jobIndex, 1, events)
             return SpendOutcome(s, used, finished = true)
         }
@@ -523,16 +604,22 @@ class GameEngine(private val rng: Random = Random.Default) {
         } else ToolPerk.NONE
 
         val gained = linkedMapOf<String, Long>()
+        val log = mutableListOf<ActionResult>()
+        val logFrom = n - Balance.RESULT_LOG_SIZE // only the last few actions are worth remembering
         val needsRolls = fail > 0.0 || perk != ToolPerk.NONE || a.outputs.any { it.chance < 1.0 }
         if (!needsRolls) {
             a.outputs.forEach { d -> gained[d.itemId] = (gained[d.itemId] ?: 0L) + d.quantity * n }
+            val each = a.outputs.associate { it.itemId to it.quantity.toLong() }
+            repeat(minOf(n, Balance.RESULT_LOG_SIZE.toLong()).toInt()) { log += ActionResult(a.id, true, each) }
         } else {
             for (i in 0L until n) {
                 if (fail > 0.0 && rng.nextDouble() < fail) {
                     // Failed attempt: inputs are gone; scrap, burnt food or a byproduct instead.
                     a.failOutputs.forEach { d -> gained[d.itemId] = (gained[d.itemId] ?: 0L) + d.quantity }
+                    if (i >= logFrom) log += ActionResult(a.id, false, a.failOutputs.associate { it.itemId to it.quantity.toLong() })
                     continue
                 }
+                val thisAction = linkedMapOf<String, Long>()
                 for (d in a.outputs) {
                     if (d.chance < 1.0 && rng.nextDouble() >= d.chance) continue
                     var id = d.itemId
@@ -548,10 +635,12 @@ class GameEngine(private val rng: Random = Random.Default) {
                         ToolPerk.NONE -> Unit
                     }
                     gained[id] = (gained[id] ?: 0L) + qty
+                    thisAction[id] = (thisAction[id] ?: 0L) + qty
                 }
+                if (i >= logFrom) log += ActionResult(a.id, true, thisAction)
             }
         }
-        return addItems(s, gained, nowMs, events)
+        return addItems(logResults(s, log), gained, nowMs, events)
     }
 
     /**

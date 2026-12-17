@@ -579,7 +579,7 @@ private fun LazyListScope.skillsTab(game: GameState, onSkillTapped: (Skill) -> U
     }
 }
 
-/** Looks up res/drawable*/skill_<name>.png by name, so icons can be dropped in without code changes. */
+/** Looks up a skill_<name> drawable (res/drawable-nodpi) by name, so icons can be dropped in without code changes. */
 @Composable
 private fun skillIconId(skill: Skill): Int {
     val context = LocalContext.current

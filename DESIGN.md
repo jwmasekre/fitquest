@@ -842,6 +842,22 @@ a component from a different part of the game:
 - Each gathering action has a **15% chance** to give double the items.
 - This doesn't add XP. Aetherite is the yield option; demonite is the cross-skill option.
 
+**Gemstones**
+
+Each metal deposit has a **2% chance per ore** to also yield its gem. Coal, stone and gold don't
+yield gems. Gems are set aside for Enchanting and jewelry.
+
+| Deposit | Gem |
+|---|---|
+| Copper, tin | Amethyst |
+| Iron | Ruby |
+| Orichalcum | Topaz |
+| Mithral | Sapphire |
+| Adamantine | Emerald |
+| Draconium | Diamond |
+| Demonite | Black diamond |
+| Aetherite | Brilliant diamond |
+
 **Unique gear** (section 9) sits alongside these ladders, from drops and quests. It isn't part of them.
 
 ---

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Surface
@@ -52,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.HealthConnectClient
@@ -65,6 +68,9 @@ import com.fitquest.game.EquipSlot
 import com.fitquest.game.GameData
 import com.fitquest.game.GameRules
 import com.fitquest.game.GameState
+import com.fitquest.game.Hide
+import com.fitquest.game.ToolMaterial
+import com.fitquest.game.Wood
 import com.fitquest.game.QuestState
 import com.fitquest.game.Quests
 import com.fitquest.game.Skill
@@ -154,12 +160,14 @@ private fun LazyListScope.section(
     title: String,
     sections: Sections,
     defaultOpen: Boolean,
+    indent: Dp = 0.dp,
     content: LazyListScope.() -> Unit,
 ) {
     val open = sections.isOpen(key, defaultOpen)
     item(key = "hdr_$key") {
         Row(
-            Modifier.fillMaxWidth().clickable { sections.toggle(key, defaultOpen) }.padding(top = 8.dp, bottom = 4.dp),
+            Modifier.fillMaxWidth().clickable { sections.toggle(key, defaultOpen) }
+                .padding(start = indent, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(if (open) "▾" else "▸", Modifier.width(20.dp), style = MaterialTheme.typography.titleMedium)
@@ -167,6 +175,21 @@ private fun LazyListScope.section(
         }
     }
     if (open) content()
+}
+
+private val metalsByPrefix = ToolMaterial.entries.filter { it.isMetal }
+private val hidesLongestFirst = Hide.entries.sortedByDescending { it.itemId.length } // tough_leather before leather
+
+/** The source material a recipe is filed under: Bronze, Cedar, Leather, Flax & cloth... */
+private fun materialOf(a: Activity): String {
+    val ids = a.outputs.map { it.itemId } + a.inputs.keys // the product names it best; fall back to inputs
+    for (id in ids) {
+        metalsByPrefix.firstOrNull { id.startsWith(it.idPrefix + "_") }?.let { return it.displayName }
+        if (id.startsWith("gold_")) return "Gold"
+        hidesLongestFirst.firstOrNull { id == it.itemId || id.startsWith(it.itemId + "_") }?.let { return it.displayName }
+        Wood.entries.firstOrNull { id.startsWith(it.id + "_") }?.let { return it.displayName }
+    }
+    return if (ids.any { it == "flax" || it == "bowstring" || it == "cloth" }) "Flax & cloth" else "Other"
 }
 
 /**
@@ -183,13 +206,30 @@ private fun LazyListScope.activityGroup(
     defaultOpen: Boolean,
     filter: Boolean,
     header: (LazyListScope.() -> Unit)? = null,
+    subgroup: ((Activity) -> String)? = null,
 ) {
     if (list.isEmpty()) return
-    val available = list.filter { GameRules.blocker(game, it) == null || GameRules.projectFor(game, it) != null }
+    val isAvailable = { a: Activity -> GameRules.blocker(game, a) == null || GameRules.projectFor(game, a) != null }
+    val available = list.filter(isAvailable)
     val showAll = !filter || sections.showAll(key)
     section(key, "$title (${available.size}/${list.size} available)", sections, defaultOpen) {
         header?.invoke(this)
-        items(if (showAll) list else available, key = { it.id }) { a -> ActivityRow(game, a, vm) }
+        val shown = if (showAll) list else available
+        if (subgroup == null) {
+            items(shown, key = { it.id }) { a -> ActivityRow(game, a, vm) }
+        } else {
+            // Nested, collapsed-by-default subsections by source material, in level order.
+            list.groupBy(subgroup).entries
+                .sortedBy { (_, recipes) -> recipes.minOf { it.levelReq } }
+                .forEach { (material, all) ->
+                    val visible = all.filter { it in shown }
+                    if (visible.isEmpty()) return@forEach
+                    val ready = all.count(isAvailable)
+                    section("${key}_$material", "$material ($ready/${all.size})", sections, defaultOpen = false, indent = 16.dp) {
+                        items(visible, key = { it.id }) { a -> ActivityRow(game, a, vm) }
+                    }
+                }
+        }
         if (filter && list.size > available.size) {
             item(key = "all_$key") {
                 TextButton(onClick = { sections.toggleAll(key) }) {
@@ -252,6 +292,7 @@ private fun LazyListScope.worldTab(
                 activityGroup(
                     "proc_${skill?.name}", skill?.displayName ?: "Make", list, game, vm, sections,
                     defaultOpen = false, filter = true,
+                    subgroup = if (skill == Skill.SMITHING || skill == Skill.CRAFTING) ::materialOf else null,
                 )
             }
         activityGroup(
@@ -708,6 +749,7 @@ private fun LazyListScope.itemsTab(game: GameState, vm: MainViewModel) {
             if (id in GameData.potions) TextButton(onClick = { vm.drink(id) }) { Text("Drink") }
             if (atBank) TextButton(onClick = { vm.deposit(id) }) { Text("Deposit") }
             if (sellFor != null) TextButton(onClick = { vm.sell(id) }) { Text("Sell all") }
+            if (!atBank && !game.isTravelling) TextButton(onClick = { vm.dropItem(id) }) { Text("Drop") }
         }
     }
 
@@ -805,6 +847,10 @@ private fun LazyListScope.queueTab(game: GameState, vm: MainViewModel) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuantityStepper(value: Int, onChange: (Int) -> Unit, min: Int = 1) {
+    var editing by remember { mutableStateOf(false) }
+    if (editing) {
+        AmountDialog(value, min, onDismiss = { editing = false }, onConfirm = { onChange(it); editing = false })
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             "−",
@@ -818,7 +864,13 @@ private fun QuantityStepper(value: Int, onChange: (Int) -> Unit, min: Int = 1) {
             style = MaterialTheme.typography.titleMedium,
             color = if (value > min) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         )
-        Text("$value", Modifier.width(36.dp), style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+        Text(
+            "$value",
+            Modifier.width(44.dp).clickable { editing = true }.padding(vertical = 6.dp), // tap to type an amount
+            style = MaterialTheme.typography.titleSmall,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.primary,
+        )
         Text(
             "+",
             Modifier
@@ -831,6 +883,30 @@ private fun QuantityStepper(value: Int, onChange: (Int) -> Unit, min: Int = 1) {
             color = MaterialTheme.colorScheme.primary,
         )
     }
+}
+
+/** Type an exact amount. Digits only; values below [min] are raised to it. */
+@Composable
+private fun AmountDialog(value: Int, min: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+    var text by remember { mutableStateOf(value.toString()) }
+    val parsed = text.toIntOrNull()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Amount") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { new -> text = new.filter { it.isDigit() }.take(6) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                supportingText = { if (min > 1) Text("At least $min") },
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { parsed?.let { onConfirm(it.coerceAtLeast(min)) } }, enabled = parsed != null) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** Collapsible list of the last few action outcomes, newest first. */

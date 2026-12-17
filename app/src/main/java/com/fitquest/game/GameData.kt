@@ -32,7 +32,7 @@ enum class Station(val displayName: String) {
 
 enum class ItemCategory {
     CURRENCY, ORE, LOG, BAR, SCRAP, COMPONENT, HIDE, RAW_FOOD, FOOD,
-    METAL_GEAR, WOOD_GEAR, LEATHER_GEAR, AMMO, JUNK, POTION,
+    METAL_GEAR, WOOD_GEAR, LEATHER_GEAR, AMMO, JUNK, POTION, GEM,
 }
 
 /**
@@ -286,6 +286,18 @@ object GameData {
     init {
         item(COINS, "Coins", ItemCategory.CURRENCY, value = 1)
 
+        // ---------------------------------------------------------------- gemstones (found while mining)
+        val gemFor = mapOf(
+            "copper" to "amethyst", "tin" to "amethyst", "iron" to "ruby", "orichalcum" to "topaz",
+            "mithral" to "sapphire", "adamantine" to "emerald", "draconium" to "diamond",
+            "demonite" to "black_diamond", "aetherite" to "brilliant_diamond",
+        )
+        listOf(
+            Triple("amethyst", "Amethyst", 20), Triple("ruby", "Ruby", 40), Triple("topaz", "Topaz", 70),
+            Triple("sapphire", "Sapphire", 120), Triple("emerald", "Emerald", 200), Triple("diamond", "Diamond", 350),
+            Triple("black_diamond", "Black diamond", 600), Triple("brilliant_diamond", "Brilliant diamond", 600),
+        ).forEachIndexed { i, (id, name, value) -> item(id, name, ItemCategory.GEM, i + 1, value) }
+
         // ---------------------------------------------------------------- mining & ores
         listOf(
             OreDef("copper", "Copper", 1, 1, 17.5, 3),
@@ -305,7 +317,8 @@ object GameData {
                 Activity(
                     "${o.key}_rock", "${o.name} rock", ActivityKind.GATHER, Skill.MINING, o.level, o.xp,
                     toolSlot = EquipSlot.PICKAXE, minToolTier = max(0, o.tier - 1),
-                    outputs = listOf(Drop(ore)),
+                    outputs = listOf(Drop(ore)) +
+                        (gemFor[o.key]?.let { listOf(Drop(it, 1, Balance.GEM_CHANCE)) } ?: emptyList()),
                 )
             )
         }

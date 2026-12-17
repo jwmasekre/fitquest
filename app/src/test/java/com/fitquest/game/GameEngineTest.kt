@@ -686,7 +686,9 @@ class QualityOfLifeTest {
         val s0 = GameState(locationId = "brindle_hollow", selectedActivityId = "copper_rock", lastOpenedEpochMs = NOW)
         val s = engine.devFinishCurrent(s0, NOW).state
         assertEquals(1L, s.countOf("copper_ore"))
-        assertEquals(listOf(ActionResult("copper_rock", true, mapOf("copper_ore" to 1L))), s.recentResults)
+        val result = s.recentResults.single()
+        assertTrue(result.ok)
+        assertEquals(1L, result.items["copper_ore"]) // plus, rarely, an amethyst
         assertEquals(17.5, s.xpOf(Skill.MINING), 1e-3)
     }
 
@@ -745,5 +747,40 @@ class QualityOfLifeTest {
         val p = GameRules.currentProgress(s)!!
         assertEquals(0.4f, p.fraction, 1e-6f)
         assertEquals("Next Copper ore: 40%", p.label)
+    }
+}
+
+class GemAndDropTest {
+    private val engine = GameEngine(Random(33))
+
+    @Test fun eachMetalDepositHasItsGemstone() {
+        val expected = mapOf(
+            "copper_rock" to "amethyst", "tin_rock" to "amethyst", "iron_rock" to "ruby", "orichalcum_rock" to "topaz",
+            "mithral_rock" to "sapphire", "adamantine_rock" to "emerald", "draconium_rock" to "diamond",
+            "demonite_rock" to "black_diamond", "aetherite_rock" to "brilliant_diamond",
+        )
+        expected.forEach { (rock, gem) ->
+            val drop = GameData.activities.getValue(rock).outputs.single { it.itemId == gem }
+            assertEquals(Balance.GEM_CHANCE, drop.chance, 1e-12)
+            assertEquals(ItemCategory.GEM, GameData.items.getValue(gem).category)
+        }
+        assertTrue(GameData.activities.getValue("coal_rock").outputs.none { GameData.items[it.itemId]?.category == ItemCategory.GEM })
+    }
+
+    @Test fun miningSometimesFindsGems() {
+        val s0 = GameState(locationId = "brindle_hollow", selectedActivityId = "copper_rock", lastOpenedEpochMs = NOW)
+        val s = engine.applyEnergy(s0, 10_000.0, 10_000.0, 0.0, NOW).state // a long session: ~1,000+ ores
+        assertTrue(s.countOf("amethyst") in 1L until s.countOf("copper_ore") / 10)
+    }
+
+    @Test fun droppingPutsTheStackOnTheGroundHere() {
+        val s0 = GameState(locationId = "brindle_hollow", inventory = mapOf("bones" to 7L, "copper_ore" to 2L))
+        val s = engine.dropItem(s0, "bones", null, NOW)
+        assertEquals(0L, s.countOf("bones"))
+        assertEquals(GroundStack("brindle_hollow", "bones", 7L, NOW + Balance.GROUND_ITEM_LIFETIME_MS), s.ground.single())
+        assertEquals(1, s.inventory.size) // slot freed
+        assertEquals(7L, engine.pickUpGround(s, NOW).countOf("bones")) // and it can be picked back up
+        assertEquals(s0.copy(travel = Travel("ashford", "brindle_hollow", 100.0)).inventory,
+            engine.dropItem(s0.copy(travel = Travel("ashford", "brindle_hollow", 100.0)), "bones", null, NOW).inventory) // not while travelling
     }
 }

@@ -118,6 +118,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun depositAll() = edit { engine.depositAll(it) }
     fun withdraw(itemId: String) = edit { engine.withdraw(it, itemId) }
     fun pickUpGround() = edit { engine.pickUpGround(it, System.currentTimeMillis()) }
+    fun dropItem(itemId: String) = edit { engine.dropItem(it, itemId, null, System.currentTimeMillis()) }
     fun buy(shop: ShopType, itemId: String, quantity: Long) = edit { engine.buy(it, shop, itemId, quantity) }
     fun sell(itemId: String) = edit { engine.sell(it, itemId) }
 

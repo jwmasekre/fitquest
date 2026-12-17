@@ -178,6 +178,20 @@ class GameEngine(private val rng: Random = Random.Default) {
         )
     }
 
+    /**
+     * Drop items from the inventory onto the ground here (frees the slot). They stay for 24 hours
+     * like any overflow and can be picked back up. null quantity = the whole stack.
+     */
+    fun dropItem(state: GameState, itemId: String, quantity: Long? = null, nowMs: Long): GameState {
+        if (state.isTravelling) return state
+        val qty = min(quantity ?: Long.MAX_VALUE, state.countOf(itemId))
+        if (qty <= 0) return state
+        return state.copy(
+            inventory = removeItems(state.inventory, mapOf(itemId to qty)),
+            ground = dropOnGround(state.ground, state.locationId, itemId, qty, nowMs),
+        )
+    }
+
     /** Pick up everything on the ground here that fits in the inventory. */
     fun pickUpGround(state: GameState, nowMs: Long): GameState {
         var s = pruneGround(state, nowMs)

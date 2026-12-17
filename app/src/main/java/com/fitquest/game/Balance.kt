@@ -44,6 +44,10 @@ object Balance {
     const val STATIONARY_DISTANCE_THRESHOLD_M = 50.0
     const val CARDIO_CLAIM_WINDOW_DAYS = 7L
 
+    // ---- mining
+    /** Chance per ore mined to also find the deposit's gemstone. */
+    const val GEM_CHANCE = 0.02
+
     // ---- tool perks (demonite / aetherite)
     const val PERK_PROC_CHANCE = 0.15
 

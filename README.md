@@ -13,6 +13,7 @@ read from Health Connect powers the game. The full design is in **DESIGN.md**.
   - Logged stationary cardio can be applied to travel.
 - **18 skills.** Gathering and processing work. Agility trains through travel.
   - Health gains 1/3 of Strength XP and 1/4 of Agility XP.
+- **Gemstones:** a 2% chance per ore mined, one gem per metal tier (amethyst through brilliant diamond).
 - **Material ladders as data.**
   - Ten metal tiers, wood through demonite and aetherite: ores, smelting, and a smithed pickaxe,
     axe and sword for each tier.

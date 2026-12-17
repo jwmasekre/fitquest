@@ -1,6 +1,11 @@
 package com.fitquest.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,13 +41,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.HealthConnectClient
@@ -77,6 +86,8 @@ fun MainScreen(
     val status by vm.status.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val sections = remember { Sections(mutableStateMapOf(), mutableStateMapOf()) }
+    var skillDetail by remember { mutableStateOf<Skill?>(null) }
+    skillDetail?.let { SkillDetailDialog(game, it, onDismiss = { skillDetail = null }) }
 
     status.welcomeBack?.let { WelcomeBackDialog(it, onDismiss = { vm.dismissWelcomeBack() }) }
 
@@ -116,7 +127,7 @@ fun MainScreen(
 
             when (MainTab.entries[tab]) {
                 MainTab.WORLD -> worldTab(game, status, vm, sections, isDebug)
-                MainTab.SKILLS -> skillsTab(game)
+                MainTab.SKILLS -> skillsTab(game, onSkillTapped = { skillDetail = it })
                 MainTab.ITEMS -> itemsTab(game, vm)
                 MainTab.QUEUE -> queueTab(game, vm)
             }
@@ -535,30 +546,138 @@ private fun CombatSettings(game: GameState, vm: MainViewModel) {
 
 // ============================================================================ Skills
 
-private fun LazyListScope.skillsTab(game: GameState) {
-    item {
-        Text(
-            "Total level ${GameRules.totalLevel(game)} · queue slots ${GameRules.queueSlots(game)}",
-            style = MaterialTheme.typography.titleSmall,
-        )
+private fun LazyListScope.skillsTab(game: GameState, onSkillTapped: (Skill) -> Unit) {
+    // 18 skills = 3 categories x 6, so each category gets a column: combat | gathering | processing.
+    val columns = SkillCategory.entries.map { cat -> Skill.entries.filter { it.category == cat } }
+    item(key = "skill_headers") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SkillCategory.entries.forEach {
+                Text(it.displayName, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+            }
+        }
     }
-    SkillCategory.entries.forEach { cat ->
-        item { SectionTitle(cat.displayName) }
-        items(Skill.entries.filter { it.category == cat }, key = { it.name }) { skill -> SkillRow(game, skill) }
+    items(columns.maxOf { it.size }, key = { "skill_row_$it" }) { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            columns.forEach { col ->
+                val skill = col.getOrNull(row)
+                if (skill != null) SkillTile(game, skill, Modifier.weight(1f)) { onSkillTapped(skill) }
+                else Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+    item(key = "skill_totals") {
+        val totalXp = Skill.entries.sumOf { game.xpOf(it) }.toLong()
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("Total level ${GameRules.totalLevel(game)}", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "%,d total xp · %d queue slots".format(Locale.US, totalXp, GameRules.queueSlots(game)),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+/** Looks up res/drawable*/skill_<name>.png by name, so icons can be dropped in without code changes. */
+@Composable
+private fun skillIconId(skill: Skill): Int {
+    val context = LocalContext.current
+    return remember(skill) {
+        @Suppress("DiscouragedApi") // name lookup is deliberate: missing icons fall back to initials
+        context.resources.getIdentifier("skill_${skill.name.lowercase()}", "drawable", context.packageName)
     }
 }
 
 @Composable
-private fun SkillRow(game: GameState, skill: Skill) {
-    val xp = game.xpOf(skill)
-    Column {
-        Row {
-            Text(skill.displayName, Modifier.weight(1f))
-            Text("Lv ${XpTable.levelForXp(xp)}", Modifier.width(56.dp))
-            Text("%,d xp".format(Locale.US, xp.toLong()), style = MaterialTheme.typography.bodySmall)
+private fun SkillIcon(skill: Skill, size: Dp = 32.dp) {
+    val id = skillIconId(skill)
+    if (id != 0) {
+        Image(painterResource(id), contentDescription = skill.displayName, modifier = Modifier.size(size))
+    } else {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.size(size)) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(skill.displayName.take(2), style = MaterialTheme.typography.labelMedium)
+            }
         }
-        LinearProgressIndicator(progress = { XpTable.progressInLevel(xp) }, modifier = Modifier.fillMaxWidth())
     }
+}
+
+@Composable
+private fun SkillTile(game: GameState, skill: Skill, modifier: Modifier, onClick: () -> Unit) {
+    val xp = game.xpOf(skill)
+    Card(modifier.clickable(onClick = onClick)) {
+        Column(Modifier.padding(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SkillIcon(skill)
+                Text(
+                    "${XpTable.levelForXp(xp)}",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.End,
+                )
+            }
+            LinearProgressIndicator(
+                progress = { XpTable.progressInLevel(xp) },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            )
+            Text(compactXp(xp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+    }
+}
+
+/** 2,411 / 48.2k / 1.30M: keeps XP readable in a narrow tile. */
+private fun compactXp(xp: Double): String = when {
+    xp >= 1_000_000 -> String.format(Locale.US, "%.2fM xp", xp / 1_000_000)
+    xp >= 100_000 -> String.format(Locale.US, "%.1fk xp", xp / 1_000)
+    else -> "%,d xp".format(Locale.US, xp.toLong())
+}
+
+@Composable
+private fun SkillDetailDialog(game: GameState, skill: Skill, onDismiss: () -> Unit) {
+    val xp = game.xpOf(skill)
+    val level = XpTable.levelForXp(xp)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        icon = { SkillIcon(skill, 48.dp) },
+        title = { Text("${skill.displayName} · level $level") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("%,d xp".format(Locale.US, xp.toLong()))
+                if (level < XpTable.MAX_LEVEL) {
+                    val next = XpTable.xpForLevel(level + 1)
+                    LinearProgressIndicator(progress = { XpTable.progressInLevel(xp) }, modifier = Modifier.fillMaxWidth())
+                    Text("%,d xp to level %d".format(Locale.US, (next - xp).toLong().coerceAtLeast(0), level + 1))
+                    Text("Level 99 at %,d xp".format(Locale.US, XpTable.xpForLevel(XpTable.MAX_LEVEL)), style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("Maxed!")
+                }
+                Text(skillBlurb(skill), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+    )
+}
+
+private fun skillBlurb(skill: Skill): String = when (skill) {
+    Skill.ATTACK -> "Melee accuracy and minimum damage. Trained with the Light style."
+    Skill.STRENGTH -> "Max damage (melee and ranged) and armor penetration. Trained with the Heavy style."
+    Skill.DEFENSE -> "Reduces damage taken. Trained with the Defensive style."
+    Skill.RANGED -> "Ranged accuracy and minimum damage. Trained with any ranged style."
+    Skill.HEALTH -> "Max HP. Grows from Strength XP, Agility XP and damage taken."
+    Skill.AGILITY -> "Attack speed and dodging. Only trained by travelling."
+    Skill.MINING -> "Ores, coal, stone and gold."
+    Skill.WOODCUTTING -> "Logs for planks, bows and campfires."
+    Skill.FISHING -> "Raw fish for Cooking."
+    Skill.HUNTING -> "Meat, furs, hides and feathers."
+    Skill.FORAGING -> "Flax, clay and alchemy herbs."
+    Skill.FARMING -> "Not yet available."
+    Skill.COOKING -> "Turns raw food into healing food. Can burn."
+    Skill.SMITHING -> "Bars, tools, weapons, armor, arrowheads and nails."
+    Skill.CRAFTING -> "Bows, leather, planks, cloth and wooden tools."
+    Skill.ALCHEMY -> "Potions and tanning oil."
+    Skill.ENCHANTING -> "Not yet available."
+    Skill.CONSTRUCTION -> "Your home, its wings, and facilities outside towns."
 }
 
 // ============================================================================ Items

@@ -67,6 +67,7 @@ import com.fitquest.game.Activity
 import com.fitquest.game.EquipSlot
 import com.fitquest.game.GameData
 import com.fitquest.game.GameRules
+import com.fitquest.game.Balance
 import com.fitquest.game.GameState
 import com.fitquest.game.Hide
 import com.fitquest.game.ToolMaterial
@@ -79,7 +80,7 @@ import com.fitquest.game.Summary
 import com.fitquest.game.XpTable
 import java.util.Locale
 
-private enum class MainTab(val label: String) { WORLD("World"), SKILLS("Skills"), ITEMS("Items"), QUEUE("Queue") }
+private enum class MainTab(val label: String) { WORLD("World"), ATLAS("Atlas"), SKILLS("Skills"), ITEMS("Items"), QUEUE("Queue") }
 
 @Composable
 fun MainScreen(
@@ -93,6 +94,7 @@ fun MainScreen(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val sections = remember { Sections(mutableStateMapOf(), mutableStateMapOf()) }
     var skillDetail by remember { mutableStateOf<Skill?>(null) }
+    var atlasQuery by rememberSaveable { mutableStateOf("") }
     skillDetail?.let { SkillDetailDialog(game, it, onDismiss = { skillDetail = null }) }
 
     status.welcomeBack?.let { WelcomeBackDialog(it, onDismiss = { vm.dismissWelcomeBack() }) }
@@ -136,6 +138,7 @@ fun MainScreen(
                 MainTab.SKILLS -> skillsTab(game, onSkillTapped = { skillDetail = it })
                 MainTab.ITEMS -> itemsTab(game, vm)
                 MainTab.QUEUE -> queueTab(game, vm)
+                MainTab.ATLAS -> atlasTab(game, atlasQuery, onQuery = { atlasQuery = it }, sections)
             }
         }
     }
@@ -352,17 +355,38 @@ private fun LazyListScope.worldTab(
         }
     }
 
-    // ---- travel
-    val destinations = GameData.locations.values.filter { it.id != game.locationId || game.isTravelling }
-    section("travel", "Travel (${destinations.size} destinations)", sections, defaultOpen = true) {
-        items(destinations, key = { "dest_" + it.id }) { loc ->
-            val isDestination = game.travel?.toId == loc.id
-            Card(Modifier.fillMaxWidth().clickable(enabled = !isDestination) { vm.travelTo(loc.id) }) {
+    // ---- travel: routes from here (or, mid-trip, from where the trip started)
+    val options = GameRules.travelOptions(game)
+    val origin = game.travel?.originId ?: game.locationId
+    val title = if (game.isTravelling) "Change course (routes from ${GameData.locations[origin]?.name})" else "Travel"
+    section("travel", "$title · ${options.count { it.blocker == null }}/${options.size} open", sections, defaultOpen = true) {
+        item(key = "travel_hint") {
+            Text(
+                "Agility ${game.levelOf(Skill.AGILITY)}: routes up to ${GameRules.maxRouteCost(game).toInt()} road-hexes " +
+                    "(${formatDistance(GameRules.maxRouteCost(game) * Balance.METERS_PER_ROAD_HEX * game.devTravelScale)})",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        items(options, key = { "dest_" + it.locationId }) { opt ->
+            val loc = GameData.locations[opt.locationId] ?: return@items
+            val enabled = opt.blocker == null && !opt.isCurrentDestination
+            Card(Modifier.fillMaxWidth().clickable(enabled = enabled) { vm.travelTo(loc.id) }) {
                 Column(Modifier.padding(12.dp)) {
-                    Text(loc.name + if (isDestination) "  (heading here)" else "")
+                    val tag = when {
+                        opt.isCurrentDestination -> "  (heading here)"
+                        game.isTravelling && opt.locationId == origin -> "  (turn back)"
+                        opt.locationId !in game.discovered -> "  · unexplored"
+                        else -> ""
+                    }
+                    Text(loc.name + tag)
                     Text(
-                        "${formatDistance(GameRules.distanceTo(game, loc.id))} · ${loc.description}",
+                        listOfNotNull(
+                            formatDistance(opt.meters),
+                            opt.route?.summary?.let { "route $it" },
+                            opt.blocker,
+                        ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
+                        color = if (opt.blocker != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -390,6 +414,15 @@ private fun LazyListScope.worldTab(
                                 label = { Text(label) },
                             )
                         }
+                    }
+                }
+            }
+            item(key = "dev_atlas") {
+                Column {
+                    Text("Atlas routes through unexplored places", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(game.devAtlasShowUnknown, { vm.setDevAtlasShowUnknown(true) }, { Text("Show as ???") })
+                        FilterChip(!game.devAtlasShowUnknown, { vm.setDevAtlasShowUnknown(false) }, { Text("Avoid them") })
                     }
                 }
             }
@@ -719,6 +752,83 @@ private fun skillBlurb(skill: Skill): String = when (skill) {
     Skill.ALCHEMY -> "Potions and tanning oil."
     Skill.ENCHANTING -> "Not yet available."
     Skill.CONSTRUCTION -> "Your home, its wings, and facilities outside towns."
+}
+
+// ============================================================================ Atlas
+
+private fun LazyListScope.atlasTab(game: GameState, query: String, onQuery: (String) -> Unit, sections: Sections) {
+    val entries = GameRules.atlas(game, query)
+    item(key = "atlas_search") {
+        Column {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQuery,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Search places, resources, shops…") },
+            )
+            Text(
+                "${game.discovered.size} visited · ${GameRules.knownLocations(game).size} known but unexplored. " +
+                    "Routes respect your Agility; travel is still one route at a time.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+    if (entries.isEmpty()) item(key = "atlas_empty") { Text("No matches among places you know.") }
+    items(entries, key = { "atlas_" + it.locationId }) { e -> AtlasRow(game, e, sections) }
+}
+
+@Composable
+private fun AtlasRow(game: GameState, e: GameRules.AtlasEntry, sections: Sections) {
+    val loc = GameData.locations[e.locationId] ?: return
+    val open = sections.isOpen("atlas_${e.locationId}", false)
+    val here = e.path?.size == 1
+    Card(Modifier.fillMaxWidth().clickable { sections.toggle("atlas_${e.locationId}", false) }) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(loc.name + if (!e.discovered) "  · unexplored" else "", Modifier.weight(1f))
+                Text(
+                    when {
+                        here -> "you are here"
+                        e.meters != null -> formatDistance(e.meters)
+                        else -> "no route yet"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (e.discovered && e.amenities.isNotEmpty()) {
+                Text(e.amenities.joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = if (open) 10 else 1)
+            }
+            if (open) {
+                val path = e.path
+                if (path != null && path.size > 1) {
+                    // Undiscovered stops along the way show as ??? (or are avoided, per the dev toggle).
+                    Text(
+                        "Route: " + path.joinToString(" → ") { id ->
+                            if (id in game.discovered || id == e.locationId) GameData.locations[id]?.name ?: id else "???"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                } else if (path == null) {
+                    Text(
+                        "No route at your Agility level" + if (!game.devAtlasShowUnknown) " through places you've explored." else ".",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (e.discovered) {
+                    Text(
+                        if (e.resources.isEmpty()) "Nothing to gather or fight here." else "Resources: " + e.resources.joinToString(", "),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                } else {
+                    Text("Visit to learn what's here.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+        }
+    }
 }
 
 // ============================================================================ Items

@@ -28,11 +28,19 @@ object GameStateSerializer : Serializer<GameState> {
         }
 
     override suspend fun readFrom(input: InputStream): GameState = try {
-        json.decodeFromString(GameState.serializer(), input.readBytes().decodeToString())
+        json.decodeFromString(GameState.serializer(), input.readBytes().decodeToString()).also { validate(it) }
     } catch (e: SerializationException) {
         throw CorruptionException("Unreadable save", e)
     } catch (e: IllegalArgumentException) {
         throw CorruptionException("Unreadable save", e)
+    }
+
+    /** Pre-release: a save from the old placeholder map (unknown location ids) starts a new game. */
+    private fun validate(s: GameState) {
+        val ids = listOfNotNull(s.locationId, s.travel?.toId, s.travel?.fromId, s.home?.townId)
+        if (ids.any { it !in com.fitquest.game.GameData.locations }) {
+            throw CorruptionException("Save uses locations that no longer exist")
+        }
     }
 
     override suspend fun writeTo(t: GameState, output: OutputStream) {

@@ -13,6 +13,8 @@ data class GameState(
     // ---- world
     val locationId: String = GameData.START_LOCATION_ID,
     val travel: Travel? = null,
+    /** Locations the player has visited (their neighbors are "known"). */
+    val discovered: Set<String> = setOf(GameData.START_LOCATION_ID),
 
     // ---- what calories go toward
     /** Player's pick when the queue has nothing runnable. null = auto (lowest skill). */
@@ -62,6 +64,8 @@ data class GameState(
     // ---- developer options (debug builds only)
     /** Multiplies every new trip's distance. 1.0 = real distances. */
     val devTravelScale: Double = 1.0,
+    /** Atlas routes through undiscovered places: true = show them as "???", false = avoid them. */
+    val devAtlasShowUnknown: Boolean = true,
 
     // ---- quests
     val quest: QuestState? = QuestState(Quests.FIRST),
@@ -89,7 +93,7 @@ data class GameState(
     val isTravelling: Boolean get() = travel != null
 
     companion object {
-        const val SAVE_VERSION = 5
+        const val SAVE_VERSION = 6
 
         fun defaultXp(): Map<Skill, Double> = Skill.entries.associateWith {
             if (it == Skill.HEALTH) XpTable.xpForLevel(10).toDouble() else 0.0
@@ -109,7 +113,12 @@ data class Travel(
     val toId: String,
     val totalMeters: Double,
     val progressMeters: Double = 0.0,
+    /** The location the trip started from (where the player last stood). Redirects are measured from here. */
+    val originId: String = fromId,
 ) {
+    /** How far the player currently is from [originId]. */
+    val metersFromOrigin: Double get() = if (toId == originId) remainingMeters else progressMeters
+
     val remainingMeters: Double get() = (totalMeters - progressMeters).coerceAtLeast(0.0)
     val fraction: Float get() = if (totalMeters <= 0) 1f else (progressMeters / totalMeters).toFloat().coerceIn(0f, 1f)
 }

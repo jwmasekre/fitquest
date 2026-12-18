@@ -8,6 +8,13 @@ read from Health Connect powers the game. The full design is in **DESIGN.md**.
 - **Calories become XP.**
   - Resting calories count at 1× and active calories at 10×.
   - 1,000 active kcal with wooden tools takes a skill from level 1 to 15, on the OSRS curve.
+- **The world of Hilonde.**
+  - 69 locations and 222 routes, generated from `world/hilonde_routes.csv` by `world/generate_world.py`.
+  - You travel one route at a time; Agility sets the longest route you can take.
+  - You can change course mid-trip, and walking already done counts toward the new route.
+  - Visiting a place discovers it and reveals its neighbors.
+  - The Atlas tab lists every place you know, with its route, distance, amenities and resources,
+    and can be searched.
 - **Travel.**
   - Real distance moves you toward your destination, and calories on the way train Agility.
   - Logged stationary cardio can be applied to travel.

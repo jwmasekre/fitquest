@@ -278,7 +278,7 @@ object GameRules {
         structuresAt(s, place).filter { it.def.group != excludingGroup }.sumOf { footprint(s, it.def) }
 
     fun lotPrice(townId: String): Long {
-        val km = GameData.distanceMeters(GameData.START_LOCATION_ID, townId) / 1000.0
+        val km = GameData.pathMeters(GameData.START_LOCATION_ID, townId) / 1000.0
         return Balance.LOT_BASE_PRICE + (Balance.LOT_PRICE_PER_KM * km).toLong()
     }
 
@@ -362,21 +362,123 @@ object GameRules {
         return null
     }
 
-    /** Meters still to walk if the player picks this destination now (mirrors GameEngine.startTravel). */
-    fun distanceTo(s: GameState, destinationId: String): Double {
-        val t = s.travel ?: return if (destinationId == s.locationId) 0.0
-        else travelMeters(s, s.locationId, destinationId)
-        return when (destinationId) {
-            t.toId -> t.remainingMeters
-            t.fromId -> t.progressMeters
-            else -> travelMeters(s, nearestEnd(t), destinationId)
+    // ---------------------------------------------------------------- travel on the route graph
+
+    /** Longest route the player's Agility allows, in road-hex equivalents. */
+    fun maxRouteCost(s: GameState): Double = Balance.maxRouteCost(s.levelOf(Skill.AGILITY))
+
+    /** Lowest Agility level that allows a route this hard. */
+    fun agilityNeeded(cost: Double): Int = (1..XpTable.MAX_LEVEL).first { Balance.maxRouteCost(it) >= cost - 1e-9 }
+
+    fun routeAllowed(s: GameState, r: RouteDef): Boolean = r.cost <= maxRouteCost(s) + 1e-9
+
+    /** Route length in meters, times the developer travel scale (1.0 outside testing). */
+    fun routeMeters(s: GameState, r: RouteDef): Double = r.meters * s.devTravelScale
+
+    /** Kept for callers that want the meters between two connected places. */
+    fun travelMeters(s: GameState, fromId: String, toId: String): Double =
+        GameData.route(fromId, toId)?.let { routeMeters(s, it) } ?: GameData.pathMeters(fromId, toId) * s.devTravelScale
+
+    data class TravelOption(
+        val locationId: String,
+        /** Meters left to walk if picked now. */
+        val meters: Double,
+        val route: RouteDef?,
+        /** Why it can't be picked, or null. */
+        val blocker: String?,
+        val isCurrentDestination: Boolean = false,
+    )
+
+    /**
+     * Where the player can head: routes from where they stand, or mid-trip, routes from the trip's
+     * starting point (walking already done counts toward the new route) plus turning back.
+     */
+    fun travelOptions(s: GameState): List<TravelOption> {
+        if (s.move != null) {
+            val t = s.travel ?: return emptyList()
+            return listOf(TravelOption(t.toId, t.remainingMeters, null, null, isCurrentDestination = true))
         }
+        val t = s.travel
+        val origin = t?.originId ?: s.locationId
+        val away = t?.metersFromOrigin ?: 0.0
+        val out = mutableListOf<TravelOption>()
+        if (t != null) {
+            out += if (t.toId == origin) {
+                TravelOption(origin, t.remainingMeters, null, null, isCurrentDestination = true) // already heading back
+            } else {
+                TravelOption(origin, away, GameData.route(origin, t.toId), null) // turn back
+            }
+        }
+        for (r in GameData.neighbors[origin].orEmpty().sortedBy { it.cost }) {
+            val dest = r.other(origin)
+            val current = t?.toId == dest
+            val meters = if (current) t!!.remainingMeters else (routeMeters(s, r) - away).coerceAtLeast(0.0)
+            val blocker = if (routeAllowed(s, r)) null else "Needs Agility ${agilityNeeded(r.cost)}"
+            out += TravelOption(dest, meters, r, blocker, isCurrentDestination = current)
+        }
+        return out
     }
 
-    /** Trip length: map distance times the developer travel scale (1.0 outside testing). */
-    fun travelMeters(s: GameState, fromId: String, toId: String): Double =
-        GameData.distanceMeters(fromId, toId) * s.devTravelScale
+    /** Meters still to walk if the player picks this destination now (mirrors GameEngine.startTravel). */
+    fun distanceTo(s: GameState, destinationId: String): Double =
+        travelOptions(s).firstOrNull { it.locationId == destinationId }?.meters
+            ?: if (destinationId == s.locationId && !s.isTravelling) 0.0 else GameData.pathMeters(s.locationId, destinationId)
 
-    /** Re-routing mid-trip starts from whichever end you're closer to. */
-    fun nearestEnd(t: Travel): String = if (t.fraction >= 0.5f) t.toId else t.fromId
+    // ---------------------------------------------------------------- discovery & atlas
+
+    fun isDiscovered(s: GameState, id: String): Boolean = id in s.discovered
+
+    /** Neighbors of discovered places that haven't been visited yet. */
+    fun knownLocations(s: GameState): Set<String> =
+        s.discovered.flatMap { d -> GameData.neighbors[d].orEmpty().map { it.other(d) } }.toSet() - s.discovered
+
+    fun amenities(loc: Location): List<String> = buildList {
+        if (loc.hasBank) add("Bank")
+        if (loc.isTown) add("Home lots")
+        loc.shops.forEach { (shop, tier) -> add("${shop.displayName} (tier $tier)") }
+        loc.stations.forEach { (st, q) -> add("${st.displayName.replaceFirstChar { it.uppercase() }} (quality $q)") }
+    }
+
+    fun resources(loc: Location): List<String> = loc.activityIds.mapNotNull { id ->
+        val a = GameData.activities[id] ?: return@mapNotNull null
+        val enemy = GameData.enemies[id]
+        if (enemy != null) "${a.name} (level ${enemy.combatLevel})" else "${a.name} (${a.skill?.displayName} ${a.levelReq})"
+    }
+
+    data class AtlasEntry(
+        val locationId: String,
+        val discovered: Boolean,
+        /** Stops from where the player is, inclusive; undiscovered stops are flagged by the UI. */
+        val path: List<String>?,
+        val meters: Double?,
+        val amenities: List<String>,
+        val resources: List<String>,
+    )
+
+    /**
+     * Every discovered or known location, nearest first, with its route from where the player is.
+     * Routes respect the Agility limit. With devAtlasShowUnknown off, routes only pass through
+     * discovered places. [query] matches names, and for discovered places, amenities and resources.
+     */
+    fun atlas(s: GameState, query: String = ""): List<AtlasEntry> {
+        val here = s.travel?.originId ?: s.locationId
+        val q = query.trim().lowercase()
+        val entries = (s.discovered + knownLocations(s)).mapNotNull { id ->
+            val loc = GameData.locations[id] ?: return@mapNotNull null
+            val discovered = id in s.discovered
+            val amen = if (discovered) amenities(loc) else emptyList()
+            val res = if (discovered) resources(loc) else emptyList()
+            if (q.isNotEmpty() && (listOf(loc.name) + amen + res).none { it.lowercase().contains(q) }) return@mapNotNull null
+            val path = GameData.shortestPath(
+                here, id,
+                routeOk = { routeAllowed(s, it) },
+                viaOk = { s.devAtlasShowUnknown || it in s.discovered },
+            )
+            AtlasEntry(
+                id, discovered, path?.first, path?.second?.let { it * Balance.METERS_PER_ROAD_HEX * s.devTravelScale },
+                amen, res,
+            )
+        }
+        return entries.sortedWith(compareBy({ it.meters ?: Double.MAX_VALUE }, { GameData.locations[it.locationId]?.name }))
+    }
 }

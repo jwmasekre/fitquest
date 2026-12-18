@@ -732,13 +732,110 @@ in the foreground or the background. Opening the app shows the summary and then 
 
 ---
 
-## 17. Map
+## 17. Map: the world of Hilonde
 
-- **All locations are open from the start**, with no unlocks.
-- Progression is gated by **level requirements on resources, enemies and stations**. A new player
-  can walk anywhere, but high-level areas have little they can use.
-- Each location should show its level ranges (for example "Mining 15–30, Combat 20–35"), so players
-  can see what's worth the walk.
+The placeholder map is being replaced by **Hilonde**, built from a hex map with an existing road network.
+
+### 17.1 Route graph
+
+- Locations are connected by **routes** (graph edges). Each route lists how many hexes of each
+  terrain it crosses.
+- Routes are the **same in both directions** (no elevation). Each route is listed once.
+- **Source data:** `world/hilonde_routes.csv`, with the columns
+  `from,to,road,plains,forest,hills,mountains,jungle,desert,swamp`. Blank cells count as 0.
+- **Scale:** 1 hex = 5 miles in the world = **100 m of real walking** for a road hex.
+- **Terrain cost** per hex, relative to road (starting values):
+
+| Road | Plains | Forest | Hills | Desert | Jungle | Swamp | Mountains |
+|---|---|---|---|---|---|---|---|
+| 1.0 | 1.25 | 1.5 | 1.75 | 1.75 | 2.0 | 2.0 | 2.5 |
+
+`walk meters = 100 × Σ(hexes × terrain cost)`. For example, Llano → Twilight Vale (7R, 2P, 3F)
+is 7 + 2.5 + 4.5 = 14 road-hex equivalents, or 1.4 km.
+
+**Generating the game data:** after editing the spreadsheet and exporting the CSV, run
+`python world\generate_world.py` and rebuild. It writes `HilondeRoutes.kt` (don't edit that file by
+hand). It refuses to run on missing names, bad numbers, conflicting duplicates, or places that can't
+be reached from Llano.
+
+**Agility limits route length:** `max route = 12 + 95 × ((Agility − 1) / 89)^1.5` road-hexes.
+
+| Agility | 1 | 8 | 10 | 20 | 25 | 30 | 50 | 70 | 90 |
+|---|---|---|---|---|---|---|---|---|---|
+| Longest route (hexes) | 12 | 14 | 15 | 21 | 25 | 30 | 51 | 77 | 107 (all) |
+| Places reachable from Llano | 8 | — | 21 | 33 | 66 | 69 (all) | all | all | all |
+
+Every place can be reached from Llano using routes of 26 hexes or less, so the limit doesn't lock
+anyone out of a region; it gates the long **shortcut** routes. Region gates (terrain or location
+requirements) could be layered on later.
+
+### 17.2 Travel and discovery
+
+- **The player can only travel along a route from where they are**, to a directly connected
+  location. There's no automatic routing through multiple stops. Seeing only nearby places keeps
+  the list short and makes exploring feel like discovering the world.
+- **Llano** is the starting location.
+- **No unlocks:** progression is gated by level requirements on resources, enemies and stations.
+
+### 17.3 World atlas
+
+A reference of every location the player has **discovered**. For each:
+
+- Its **amenities** (bank, shops, stations, lot) and **resources** (gathering, enemies), with level ranges.
+- The **route there from where the player is**: the stops along the way and the total length. This
+  is for reference only; the player still travels one route at a time.
+- **Search and filter** by resource or amenity (for example "where can I mine iron?" or "nearest bank").
+
+### 17.4 Placeholder content (temporary)
+
+Until each location's resources and services are designed, the old placeholder map's content sits on
+Hilonde locations at similar distances. All other locations are empty for now.
+
+| Old placeholder | Now on |
+|---|---|
+| Ashford | Llano |
+| Brindle Hollow | Qadu March |
+| Millbrook | Waltin Stronghold |
+| Ironvale | Twilight Vale |
+| Kestrel Harbor | Imperial City of Gabrycg |
+| Ember Peaks | Nulbundush Mountains |
+| Dragon's Maw | Mountains of Madness |
+
+Location names come from the CSV, auto-capitalized until the formatting pass.
+
+### 17.5 Discovery and mid-trip changes
+
+- **Discovered:** a visited location is fully discovered. Its neighbors are **known**, showing their
+  name and route in the atlas and the travel list, with amenities and resources hidden until visited.
+- **Atlas routes through undiscovered places:** undecided. Option A shows them as "???"; option B
+  leaves them out (only routes through discovered places). Both will be built behind a developer
+  toggle so they can be compared in testing.
+- **Changing destination mid-trip:** the player can pick any location reachable from the trip's
+  **starting point**. Distance already walked counts toward the new route, which puts the app's
+  intent ahead of realism.
+  - If the distance already walked is at least the new route's length, the player arrives right away.
+  - Turning back to the starting point works as now: the walk back equals the distance covered so far.
+
+---
+
+### 17.6 World shape and future connections
+
+- **Hilonde is a torus.** The map wraps east to west (about 200 hexes around), and the ice fields at
+  the top and bottom join through an ice field that never sees the sun.
+- **The populated half** holds Llano and the strongholds, cities and citadels. **The sparse half**
+  around Baford, City of Gardens, is wilder: forests, jungles, deserts and wastes.
+- **Routes follow the most likely adventuring path, not the shortest one.** They prefer a road if it
+  only adds a couple of hexes, so route lengths run longer than straight-line distances.
+- **The Mountains of Madness** are a largely impassable range, crossed only by a few winding paths
+  (the spiralling roads).
+- **Ports (future):** paid sea passage, probably unlocked by quests. Ports add routes to today's
+  dead ends and to places not yet connected at all. On the map these include the Ruins of Ileyng
+  Tower, Sahyrst Keep, Stawich, Lytcey Tower, the Stronghold of Eternal Night and Tatun.
+  - A sea route would be a new route type (a fare instead of an Agility limit, maybe a different
+    pace). It's left out of `hilonde_routes.csv` until it's designed.
+- **Fey crossing (future, quest-locked):** a special fey connection between Twilight Vale and the
+  woods around Lytcey Tower. Always gated by a quest, never by Agility or coins. Like ports, it's a
+  special route type kept out of the CSV until designed.
 
 ---
 

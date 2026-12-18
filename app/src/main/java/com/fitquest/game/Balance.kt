@@ -39,6 +39,19 @@ object Balance {
     const val MIN_ATTACK_INTERVAL = 0.6
     const val ARROW_BREAK_RANGED_DIVISOR = 200.0
 
+    // ---- world (DESIGN.md 17)
+    /** Real-world walking meters per road hex (one hex = 5 miles in Hilonde). */
+    const val METERS_PER_ROAD_HEX = 100.0
+
+    /**
+     * Longest single route (in road-hex equivalents) the player can take at an Agility level.
+     * 12 at level 1, every route (107) open by level 90.
+     */
+    fun maxRouteCost(agilityLevel: Int): Double {
+        val l = agilityLevel.coerceIn(1, 90)
+        return 12.0 + 95.0 * Math.pow((l - 1) / 89.0, 1.5)
+    }
+
     // ---- travel
     const val CARDIO_TRAVEL_METERS_PER_MINUTE = 80.0
     const val STATIONARY_DISTANCE_THRESHOLD_M = 50.0

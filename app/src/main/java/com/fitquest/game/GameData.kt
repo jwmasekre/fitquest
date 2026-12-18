@@ -2,7 +2,6 @@ package com.fitquest.game
 
 import kotlinx.serialization.Serializable
 import kotlin.math.ceil
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -208,11 +207,8 @@ data class Location(
     val id: String,
     val name: String,
     val description: String,
-    /** World position in real-world meters. */
-    val x: Double,
-    val y: Double,
     /** GATHER and COMBAT activities found here. */
-    val activityIds: List<String>,
+    val activityIds: List<String> = emptyList(),
     /** Stations here and their quality (max recipe tier they handle). */
     val stations: Map<Station, Int> = emptyMap(),
     val shops: Map<ShopType, Int> = emptyMap(),
@@ -223,6 +219,30 @@ data class Location(
     /** Outside towns: space for local facilities, in build units. */
     val buildUnits: Int = if (isTown) 0 else 6,
 )
+
+// ------------------------------------------------------------------------------------------ world graph
+
+/** Hex terrain and how much harder each hex is to cross than road (DESIGN.md 17.1). */
+enum class Terrain(val displayName: String, val code: Char, val cost: Double) {
+    ROAD("road", 'R', 1.0),
+    PLAINS("plains", 'P', 1.25),
+    FOREST("forest", 'F', 1.5),
+    HILLS("hills", 'H', 1.75),
+    MOUNTAINS("mountains", 'M', 2.5),
+    JUNGLE("jungle", 'J', 2.0),
+    DESERT("desert", 'D', 1.75),
+    SWAMP("swamp", 'S', 2.0),
+}
+
+/** A two-way route between locations, with the hexes of each terrain it crosses. */
+data class RouteDef(val a: String, val b: String, val hexes: Map<Terrain, Int>) {
+    /** Difficulty in road-hex equivalents. */
+    val cost: Double get() = hexes.entries.sumOf { (t, n) -> t.cost * n }
+    /** Real-world walking distance (before the developer travel scale). */
+    val meters: Double get() = cost * Balance.METERS_PER_ROAD_HEX
+    val summary: String get() = hexes.entries.joinToString(", ") { (t, n) -> "${n}${t.code}" }
+    fun other(id: String): String = if (id == a) b else a
+}
 
 private data class OreDef(val key: String, val name: String, val level: Int, val tier: Int, val xp: Double, val value: Int)
 
@@ -242,7 +262,7 @@ private data class PieceDef(
 object GameData {
     const val COINS = "coins"
     const val BURNT_FOOD = "burnt_food"
-    const val START_LOCATION_ID = "ashford"
+    const val START_LOCATION_ID = "llano"
     /** Project location for house and wing builds: wherever the home is. */
     const val HOME = "@home"
 
@@ -878,9 +898,14 @@ object GameData {
         EquipSlot.WEAPON to "wooden_sword",
     )
 
-    val locations: Map<String, Location> = listOf(
+    /**
+     * TEMPORARY: the old placeholder map's content, moved onto Hilonde locations at similar
+     * distances from Llano until each location's resources and services are designed.
+     * Names come from the route data; every other Hilonde location starts empty.
+     */
+    private val placeholderContent: Map<String, Location> = listOf(
         Location(
-            "ashford", "Ashford", "A riverside town with a bank, forge and kitchens.", 0.0, 0.0,
+            "llano", "Ashford", "A riverside town with a bank, forge and kitchens.",
             listOf("shrimp_spot", "scrapwood_tree", "flax_patch", "bird_snares"),
             stations = mapOf(
                 Station.FURNACE to 2, Station.ANVIL to 2, Station.RANGE to 2, Station.WORKBENCH to 2, Station.ALCHEMY_LAB to 2,
@@ -889,15 +914,14 @@ object GameData {
             hasBank = true, isTown = true, lotUnits = 12,
         ),
         Location(
-            "brindle_hollow", "Brindle Hollow", "Copper and tin outcrops, light woods and some pests.", 600.0, 500.0,
+            "qadu_march", "Brindle Hollow", "Copper and tin outcrops, light woods and some pests.",
             listOf(
                 "copper_rock", "tin_rock", "scrapwood_tree", "cedar_tree", "clay_pit", "bramblecap_patch",
                 "rabbit_warren", "bird_snares", "giant_rat", "goblin",
             ),
         ),
         Location(
-            "millbrook", "Millbrook", "A mill town on a trout stream, known for its tannery. Bandits lurk on the road.",
-            -1_500.0, 900.0,
+            "waltin_stronghold", "Millbrook", "A mill town on a trout stream, known for its tannery. Bandits lurk on the road.",
             listOf("trout_spot", "fir_tree", "teak_tree", "sunleaf_patch", "clay_pit", "deer_trail", "cow", "bandit_archer"),
             stations = mapOf(
                 Station.RANGE to 3, Station.WORKBENCH to 3, Station.TANNERY to 3, Station.SAWMILL to 3, Station.ALCHEMY_LAB to 3,
@@ -906,12 +930,12 @@ object GameData {
             isTown = true, lotUnits = 10,
         ),
         Location(
-            "ironvale", "Ironvale Quarry", "Iron and coal seams with a mining-camp furnace.", 2_000.0, 1_200.0,
+            "twilight_vale", "Ironvale Quarry", "Iron and coal seams with a mining-camp furnace.",
             listOf("iron_rock", "coal_rock", "stone_quarry", "fir_tree", "silverthistle_patch", "cow"),
             stations = mapOf(Station.FURNACE to 3),
         ),
         Location(
-            "kestrel_harbor", "Kestrel Harbor", "A busy port with every kind of workshop.", -4_500.0, -3_000.0,
+            "imperial_city_of_gabrycg", "Kestrel Harbor", "A busy port with every kind of workshop.",
             listOf("trout_spot", "oak_tree", "maple_tree", "riverreed_patch"),
             // Top-quality stations here until Construction lets players build their own.
             stations = mapOf(
@@ -922,15 +946,14 @@ object GameData {
             hasBank = true, isTown = true, lotUnits = 16,
         ),
         Location(
-            "ember_peaks", "Ember Peaks", "High mountain seams of orichalcum and mithral, webbed with spider nests.",
-            6_000.0, 4_000.0,
+            "nulbundush_mountains", "Ember Peaks", "High mountain seams of orichalcum and mithral, webbed with spider nests.",
             listOf(
                 "orichalcum_rock", "mithral_rock", "gold_rock", "coal_rock", "stone_quarry", "maple_tree", "hickory_tree",
                 "frostbloom_patch", "emberroot_patch", "giant_spider",
             ),
         ),
         Location(
-            "dragons_maw", "Dragon's Maw", "Scorched badlands where the rarest ores surface.", 12_000.0, 8_000.0,
+            "mountains_of_madness", "Dragon's Maw", "Scorched badlands where the rarest ores surface.",
             listOf(
                 "adamantine_rock", "draconium_rock", "demonite_rock", "aetherite_rock",
                 "bloodwood_tree", "ebony_tree", "duskpetal_patch", "voidmoss_patch", "young_dragon", "lesser_demon",
@@ -938,6 +961,54 @@ object GameData {
             stations = mapOf(Station.ENCHANTING_ALTAR to 8),
         ),
     ).associateBy { it.id }
+
+    val routes: List<RouteDef> = HilondeRoutes.routes
+
+    /** Every Hilonde location; placeholder content where it's been placed, empty otherwise. */
+    val locations: Map<String, Location> = HilondeRoutes.names.mapValues { (id, name) ->
+        placeholderContent[id]?.copy(name = name) ?: Location(id, name, "")
+    }
+
+    /** Routes leaving each location. */
+    val neighbors: Map<String, List<RouteDef>> =
+        routes.flatMap { listOf(it.a to it, it.b to it) }.groupBy({ it.first }, { it.second })
+
+    fun route(a: String, b: String): RouteDef? = neighbors[a]?.firstOrNull { it.other(a) == b }
+
+    /**
+     * Cheapest path by route cost (Dijkstra). [routeOk] filters usable routes (e.g. the Agility
+     * limit); [viaOk] filters locations that may be passed *through* (the ends are always allowed).
+     * Returns the stops from [from] to [to] inclusive, and the total cost, or null if unreachable.
+     */
+    fun shortestPath(
+        from: String,
+        to: String,
+        routeOk: (RouteDef) -> Boolean = { true },
+        viaOk: (String) -> Boolean = { true },
+    ): Pair<List<String>, Double>? {
+        if (from == to) return listOf(from) to 0.0
+        val best = hashMapOf(from to 0.0)
+        val prev = hashMapOf<String, String>()
+        val queue = java.util.PriorityQueue<Pair<Double, String>>(compareBy { it.first })
+        queue += 0.0 to from
+        while (queue.isNotEmpty()) {
+            val (d, x) = queue.poll()
+            if (d > (best[x] ?: Double.MAX_VALUE)) continue
+            if (x == to) break
+            if (x != from && !viaOk(x)) continue // can arrive here but not pass through
+            for (r in neighbors[x].orEmpty()) {
+                if (!routeOk(r)) continue
+                val y = r.other(x)
+                val nd = d + r.cost
+                if (nd < (best[y] ?: Double.MAX_VALUE)) {
+                    best[y] = nd; prev[y] = x; queue += nd to y
+                }
+            }
+        }
+        val total = best[to] ?: return null
+        val path = generateSequence(to) { prev[it] }.toList().asReversed()
+        return path to total
+    }
 
     /**
      * Demonite tools: gathered item -> the recipe that auto-processes it (one unit of it plus
@@ -960,9 +1031,7 @@ object GameData {
 
     fun itemName(id: String): String = items[id]?.name ?: id
 
-    fun distanceMeters(fromId: String, toId: String): Double {
-        val a = locations.getValue(fromId)
-        val b = locations.getValue(toId)
-        return hypot(b.x - a.x, b.y - a.y)
-    }
+    /** Walking meters along the cheapest path (ignoring the Agility limit). For lot prices and moving. */
+    fun pathMeters(fromId: String, toId: String): Double =
+        (shortestPath(fromId, toId)?.second ?: 0.0) * Balance.METERS_PER_ROAD_HEX
 }

@@ -74,22 +74,34 @@ class GameEngine(private val rng: Random = Random.Default) {
 
     // ============================================================== player choices
 
+    /**
+     * Travel along a route. From a standstill: any route from here that Agility allows. Mid-trip:
+     * turn back to the starting point, or switch to another route from the starting point; the
+     * distance already walked counts toward it (arriving at once if it already covers it).
+     */
     fun startTravel(state: GameState, destinationId: String): GameState {
         if (destinationId !in GameData.locations) return state
         if (state.move != null) return state // locked trip: cancel the move first
-        state.travel?.let { t ->
-            if (destinationId == t.toId) return state
-            if (destinationId == t.fromId) { // turn around, keeping progress
-                return state.copy(travel = Travel(t.toId, t.fromId, t.totalMeters, t.remainingMeters))
-            }
+        val option = GameRules.travelOptions(state).firstOrNull { it.locationId == destinationId } ?: return state
+        if (option.blocker != null || option.isCurrentDestination) return state
+        val t = state.travel
+        if (t == null) {
+            val route = option.route ?: return state
+            return state.copy(
+                travel = Travel(state.locationId, destinationId, GameRules.routeMeters(state, route), originId = state.locationId),
+                selectedActivityId = null,
+            )
         }
-        val from = state.travel?.let { GameRules.nearestEnd(it) } ?: state.locationId
-        if (from == destinationId) return state.copy(travel = null, locationId = from)
-        return state.copy(
-            travel = Travel(from, destinationId, GameRules.travelMeters(state, from, destinationId)),
-            locationId = from,
-            selectedActivityId = null,
-        )
+        val away = t.metersFromOrigin
+        if (destinationId == t.originId) { // turn back: the way home is as long as the way out so far
+            return state.copy(travel = Travel(t.toId, t.originId, away, 0.0, originId = t.originId))
+        }
+        val route = option.route ?: return state
+        val meters = GameRules.routeMeters(state, route)
+        val redirected = state.copy(travel = Travel(t.originId, destinationId, meters, 0.0, originId = t.originId))
+        // Walking already done counts toward the new route.
+        return if (away >= meters) advanceTravel(redirected, meters, mutableListOf())
+        else redirected.copy(travel = redirected.travel?.copy(progressMeters = away))
     }
 
     fun selectActivity(state: GameState, activityId: String?): GameState {
@@ -110,6 +122,8 @@ class GameEngine(private val rng: Random = Random.Default) {
             travel = state.travel?.let { it.copy(totalMeters = it.totalMeters * ratio, progressMeters = it.progressMeters * ratio) },
         )
     }
+
+    fun setDevAtlasShowUnknown(state: GameState, show: Boolean): GameState = state.copy(devAtlasShowUnknown = show)
 
     fun setDefeatOption(state: GameState, option: DefeatOption): GameState = state.copy(defeatOption = option)
 
@@ -250,7 +264,7 @@ class GameEngine(private val rng: Random = Random.Default) {
         return state.copy(
             coins = state.coins - fee,
             move = Move(home.townId, toTownId, fee),
-            travel = Travel(home.townId, toTownId, GameRules.travelMeters(state, home.townId, toTownId)),
+            travel = Travel(home.townId, toTownId, GameData.pathMeters(home.townId, toTownId) * state.devTravelScale),
             selectedActivityId = null,
         )
     }
@@ -746,6 +760,7 @@ class GameEngine(private val rng: Random = Random.Default) {
             moved.copy(
                 travel = null,
                 locationId = travel.toId,
+                discovered = state.discovered + travel.toId,
                 selectedActivityId = null,
                 sinceLastOpen = state.sinceLastOpen.copy(arrivals = state.sinceLastOpen.arrivals + travel.toId),
             )

@@ -62,9 +62,9 @@ object Quests {
         ),
         Quest(
             "off_the_beaten_path", "Off the Beaten Path",
-            "Brindle Hollow is about half a mile from Ashford. Pick it on the World tab, then go for a walk. " +
-                "Calories you burn on the way train Agility.",
-            listOf(QuestStep("Travel to Brindle Hollow", QuestCondition.AtLocation("brindle_hollow"))),
+            "Qadu March is about a kilometer from Llano. Pick it under Travel on the World tab, then go for a " +
+                "walk. Calories you burn on the way train Agility, and Agility lets you take longer routes.",
+            listOf(QuestStep("Travel to Qadu March", QuestCondition.AtLocation("qadu_march"))),
             QuestReward(xp = mapOf(Skill.AGILITY to 50.0)),
             next = "rock_solid",
         ),
@@ -89,7 +89,7 @@ object Quests {
         ),
         Quest(
             "pest_control", "Pest Control",
-            "Giant rats are overrunning the Hollow. Pick a combat style (Light trains Attack, Heavy trains " +
+            "Giant rats are overrunning the March. Pick a combat style (Light trains Attack, Heavy trains " +
                 "Strength, Defensive trains Defense) and keep some food on you: you'll eat automatically when hurt.",
             listOf(QuestStep("Defeat giant rats", QuestCondition.Defeat("giant_rat", 5))),
             QuestReward(items = mapOf("scrapwood_shortbow" to 1L, "bronze_arrow" to 50L), coins = 50),
@@ -97,10 +97,10 @@ object Quests {
         ),
         Quest(
             "safe_keeping", "Safe Keeping",
-            "Your inventory only has so many slots. Head back to Ashford and put something in the bank. " +
+            "Your inventory only has so many slots. Head back to Llano and put something in the bank. " +
                 "When your inventory is full in a bank town, new items go there automatically.",
             listOf(
-                QuestStep("Return to Ashford", QuestCondition.AtLocation("ashford")),
+                QuestStep("Return to Llano", QuestCondition.AtLocation("llano")),
                 QuestStep("Deposit something in the bank", QuestCondition.BankNotEmpty),
             ),
             QuestReward(coins = 100),
@@ -116,7 +116,7 @@ object Quests {
         ),
         Quest(
             "hot_metal", "Hot Metal",
-            "Smelt your ore into bronze bars at the Ashford furnace, then smith yourself proper tools at the " +
+            "Smelt your ore into bronze bars at the Llano furnace, then smith yourself proper tools at the " +
                 "anvil. Failed attempts leave scrap: two scrap re-smelt into a bar.",
             listOf(
                 QuestStep(

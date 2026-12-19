@@ -786,20 +786,36 @@ A reference of every location the player has **discovered**. For each:
   is for reference only; the player still travels one route at a time.
 - **Search and filter** by resource or amenity (for example "where can I mine iron?" or "nearest bank").
 
-### 17.4 Placeholder content (temporary)
+### 17.4 Location content
 
-Until each location's resources and services are designed, the old placeholder map's content sits on
-Hilonde locations at similar distances. All other locations are empty for now.
+What each location holds lives in `world/hilonde_content.csv`, one row per location:
 
-| Old placeholder | Now on |
+| Column | Meaning |
 |---|---|
-| Ashford | Llano |
-| Brindle Hollow | Qadu March |
-| Millbrook | Waltin Stronghold |
-| Ironvale | Twilight Vale |
-| Kestrel Harbor | Imperial City of Gabrycg |
-| Ember Peaks | Nulbundush Mountains |
-| Dragon's Maw | Mountains of Madness |
+| location | Name exactly as in `hilonde_routes.csv` (case and spacing don't matter) |
+| town | `yes` for towns (home lots, no facilities) |
+| bank | `yes` if there's a bank |
+| lot_units | Towns: home lot size in build units (required for towns) |
+| build_units | Outside towns: space for facilities; blank = default (6) |
+| shops | `general:1; smithy:2` (type:tier, tier 1-4) |
+| stations | `furnace:2; anvil:2` (station:quality, quality 1-8) |
+| gathering | Resource ids, `copper_rock; tin_rock` |
+| enemies | Enemy ids, `goblin; giant_rat` |
+| description | Free text |
+
+Workflow: edit `hilonde_content.csv` (Excel is fine; save as CSV), run `python world/generate_world.py`,
+then build and run the unit tests. The generator checks names, shop/station types and levels, and
+every id against `content_catalog.csv`, and writes `HilondeContent.kt`.
+
+Two read-only references are rewritten every time the unit tests run (`ContentReportTest`):
+- `hilonde_content_current.csv`: what the game holds now, with names and levels spelled out.
+- `content_catalog.csv`: every id that can go in the gathering/enemies columns (with skill, level,
+  yields and where it's placed now), plus the station and shop types.
+
+The starting content is the old placeholder map's, moved onto Hilonde locations at similar distances
+(Ashford to Llano, Brindle Hollow to Qadu March, Millbrook to Waltin Stronghold, Ironvale to Twilight
+Vale, Kestrel Harbor to Imperial City of Gabrycg, Ember Peaks to Nulbundush Mountains, Dragon's Maw
+to Mountains of Madness). Every other location starts empty.
 
 Location names come from the CSV, auto-capitalized until the formatting pass.
 
@@ -1012,3 +1028,37 @@ carry a small ranged-accuracy penalty, so the choice matters.
 - **No aether leather for now.** The ladder could take an aether counterpart later (for example,
   "aethersilk" with +Agility) without changing anything else.
 - **Tannery:** it's a station found in some towns, and it can also be built with Construction.
+
+---
+
+## 23. Fishing
+
+Fish live in four kinds of water. Each location's fishing spots show what water is nearby (a pond
+by Llano, a river at Waltin Stronghold, the sea at the Imperial City). A spot is one fish in one kind
+of water, with id `water_fish` (for example `pond_bluegill`, `lake_perch`), placed through
+`world/hilonde_content.csv` like any other resource.
+
+| Fish | Pond | Lake | River | Ocean |
+|---|---|---|---|---|
+| Lower tier | bluegill 1, sunfish 5, perch 10 | perch 1, cichlid 7, crappie 14 | shad 1, loach 8, smallmouth 15 | shrimp 1, cod 10, tilapia 20 |
+| Mid tier | bullhead 18, catfish 26, smallmouth 34 | catfish 22, largemouth 30, trout 38 | largemouth 25, trout 33, salmon 42 | eel 30, sea bass 40, tuna 50 |
+| Upper tier | piranha 45, pike 55, walleye 65 | pike 50, walleye 60 | walleye 55, sturgeon 70, paddlefish 85 | swordfish 62, shark 76, marlin 90 |
+
+- **The same fish can be easier in one water than another** (perch is level 1 in a lake, 10 in a
+  pond). The fish itself (food, value, cooking level) is set by the lowest level it can be caught at
+  anywhere, so knowing where to fish is worth something.
+- **Derived from that level:** heals 3 + level/5 (marlin 21), Fishing XP 12 + 1.5 × level per catch,
+  Cooking XP 30 + 2 × level, cooking station tier (level + 5)/12. Fish under level 20 can be cooked
+  on a campfire.
+- **Failure: carp.** A failed catch lands a carp instead: it can't be cooked and sells for 1 coin.
+  Fishing XP is still earned. The chance is 35% at the spot's level, dropping 1.5% per level over it,
+  and never below 5% (reached 20 levels over). Tuning is in `Balance` (`GATHER_FAIL_*`); the same
+  rule applies to any gathering spot given fail outputs.
+- **Fishing tools:** none for now. Rods or nets could later work like pickaxes (tier gates and
+  yield multipliers).
+- **Placement (first pass, to tune):** 49 of 69 locations have fishing, estimated from the paper
+  map. Ocean on the coasts, rivers along the drawn rivers, lakes in the vales, ponds in jungles,
+  forests and plains. Deserts, wastes, mountains, crags and most fortresses have none. Fish tier
+  follows route cost from Llano, so the low fish are near home and sturgeon, paddlefish, shark and
+  marlin are on the far side (Baford, Tamba Jungle, Ironwood Jungle, Lionevrith). The tutorial uses
+  bluegill in place of shrimp.

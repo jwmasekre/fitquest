@@ -449,9 +449,11 @@ private fun ActivityRow(game: GameState, a: com.fitquest.game.Activity, vm: Main
         }
         if (a.inputs.isNotEmpty()) append(" · uses " + a.inputs.entries.joinToString { "${it.value} ${GameData.itemName(it.key)}" })
         if (a.kind == ActivityKind.PROCESS && GameRules.usesCampfire(game, a) && blocker == null) append(" · campfire")
-        if (a.kind == ActivityKind.PROCESS && blocker == null) {
+        if (blocker == null) {
             val fail = GameRules.failChance(game, a)
-            if (fail > 0.0) append(" · ${(fail * 100).toInt()}% fail")
+            // Gathering failures name what you get instead ("20% carp").
+            val label = if (a.kind == ActivityKind.GATHER) a.failOutputs.firstOrNull()?.let { GameData.itemName(it.itemId).lowercase() } else "fail"
+            if (fail > 0.0 && label != null) append(" · ${(fail * 100).toInt()}% $label")
         }
         blocker?.let { append(" · $it") }
     }

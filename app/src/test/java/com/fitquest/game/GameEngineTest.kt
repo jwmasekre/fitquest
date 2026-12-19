@@ -151,9 +151,9 @@ class GameEngineTest {
 
     @Test fun fullInventoryOverflowsToBankInTownAndGroundElsewhere() {
         val full = (1..16).associate { "filler_$it" to 1L }
-        val town = at("llano", "shrimp_spot").copy(inventory = full)
+        val town = at("llano", "pond_bluegill").copy(inventory = full)
         val t = engine.applyEnergy(town, 100.0, 100.0, 0.0, NOW).state
-        assertTrue((t.bank["raw_shrimp"] ?: 0L) > 0)
+        assertTrue((t.bank["raw_bluegill"] ?: 0L) > 0)
 
         val wild = at("qadu_march", "copper_rock").copy(inventory = full)
         val w = engine.applyEnergy(wild, 100.0, 100.0, 0.0, NOW).state
@@ -534,7 +534,7 @@ class QuestTest {
         val r = engine.progressQuests(s0, emptyList(), NOW)
         assertTrue(r.events.any { it is GameEvent.QuestComplete })
         assertEquals("off_the_beaten_path", r.state.quest?.questId)
-        assertEquals(10L, r.state.countOf("shrimp"))
+        assertEquals(10L, r.state.countOf("bluegill"))
         assertEquals(25L, r.state.coins)
     }
 
@@ -552,12 +552,12 @@ class QuestTest {
 
         s = engine.applyEnergy(s.copy(selectedActivityId = "tin_rock"), 100.0, 100.0, 0.0, NOW).state
         assertEquals("fire_it_up", s.quest?.questId)
-        assertEquals(10L, s.countOf("raw_shrimp"))
+        assertEquals(10L, s.countOf("raw_bluegill"))
     }
 
     @Test fun rewardsDontCountTowardTheNextQuest() {
-        // Finishing Rock Solid hands out raw shrimp; Fire It Up's first step wants logs and its second
-        // wants cooked shrimp, so nothing should carry over.
+        // Finishing Rock Solid hands out raw bluegill; Fire It Up's first step wants logs and its second
+        // wants cooked bluegill, so nothing should carry over.
         val s0 = questAt("rock_solid", "qadu_march", mapOf("copper_ore" to 10L, "tin_ore" to 9L))
         val r = engine.progressQuests(s0, listOf(GameEvent.ItemsGained("tin_ore", 1, ItemDestination.INVENTORY)), NOW)
         assertEquals(QuestState("fire_it_up"), r.state.quest)
@@ -848,5 +848,51 @@ class HilondeTest {
         assertEquals(listOf("llano", "qadu_march"), hit.path)
         assertEquals(1_050.0, hit.meters!!, 1e-9)
         assertTrue(GameRules.atlas(visited, "bank").any { it.locationId == "llano" })
+    }
+}
+
+class FishingTest {
+    private val engine = GameEngine(Random(7))
+    private val now = 1_700_000_000_000L
+
+    private fun fishing(spot: String, level: Int) = GameState(
+        locationId = "llano",
+        xp = GameState.defaultXp() + (Skill.FISHING to XpTable.xpForLevel(level).toDouble()),
+        selectedActivityId = spot,
+        lastOpenedEpochMs = now,
+    )
+
+    @Test fun everyWaterHasItsFishAndEveryFishCanBeCooked() {
+        for (water in Water.entries) {
+            val spots = GameData.activities.values.filter { it.id.startsWith(water.name.lowercase() + "_") }
+            assertTrue("$water has spots", spots.size >= 8)
+            assertEquals(1, spots.minOf { it.levelReq })
+            for (spot in spots) {
+                val raw = spot.outputs.single().itemId
+                assertNotNull("cook ${spot.id}", GameData.activities.values.firstOrNull { it.kind == ActivityKind.PROCESS && raw in it.inputs })
+                assertEquals(listOf(Drop(GameData.CARP)), spot.failOutputs)
+            }
+        }
+        // Same fish in two waters: two spots, one item.
+        assertEquals("raw_perch", GameData.activities.getValue("pond_perch").outputs.single().itemId)
+        assertEquals("raw_perch", GameData.activities.getValue("lake_perch").outputs.single().itemId)
+    }
+
+    @Test fun carpCantBeCookedAndSellsForOneCoin() {
+        assertNull(GameData.activities.values.firstOrNull { GameData.CARP in it.inputs })
+        assertEquals(1, GameData.items.getValue(GameData.CARP).value)
+    }
+
+    @Test fun lowLevelsCatchCarpAndHighLevelsStillSometimesDo() {
+        val atReq = GameRules.failChance(fishing("pond_bluegill", 1), GameData.activities.getValue("pond_bluegill"))
+        val wayOver = GameRules.failChance(fishing("pond_bluegill", 90), GameData.activities.getValue("pond_bluegill"))
+        assertEquals(Balance.GATHER_FAIL_BASE_CHANCE, atReq, 1e-9)
+        assertEquals(Balance.GATHER_FAIL_MIN_CHANCE, wayOver, 1e-9)
+
+        val s = engine.applyEnergy(fishing("pond_bluegill", 1), 500.0, 500.0, 0.0, now).state
+        val carp = s.countOf(GameData.CARP) + (s.bank[GameData.CARP] ?: 0L)
+        val fish = s.countOf("raw_bluegill") + (s.bank["raw_bluegill"] ?: 0L)
+        assertTrue("caught carp", carp > 0)
+        assertTrue("caught bluegill", fish > carp)
     }
 }

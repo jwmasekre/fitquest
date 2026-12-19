@@ -104,11 +104,17 @@ object GameRules {
     fun stationQuality(s: GameState, a: Activity): Int? = a.station?.let { stationsHere(s)[it] }
 
     /**
-     * Chance a production action fails (DESIGN.md 5.7): falls with level over the recipe and with
+     * Chance an action fails. Production (DESIGN.md 5.7): falls with level over the recipe and with
      * station quality over the recipe tier. Hand recipes are neutral; a campfire counts as a
      * station a couple of tiers too low.
      */
     fun failChance(s: GameState, a: Activity): Double {
+        if (a.kind == ActivityKind.GATHER && a.failOutputs.isNotEmpty()) {
+            // Gathering spots that can fail (fishing's carp, DESIGN.md 23) never get fully reliable.
+            val over = s.levelOf(a.skill ?: return 0.0) - a.levelReq
+            return (Balance.GATHER_FAIL_BASE_CHANCE - over * Balance.GATHER_FAIL_DROP_PER_LEVEL)
+                .coerceIn(Balance.GATHER_FAIL_MIN_CHANCE, 1.0)
+        }
         if (a.kind != ActivityKind.PROCESS) return 0.0
         val skill = a.skill ?: return 0.0
         val over = s.levelOf(skill) - a.levelReq

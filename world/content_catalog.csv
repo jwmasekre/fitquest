@@ -1,0 +1,89 @@
+column,id,name,skill,level,yields,placed_at
+gathering,copper_rock,Copper rock,Mining,1,Copper ore; Amethyst,Qadu March
+gathering,tin_rock,Tin rock,Mining,1,Tin ore; Amethyst,Qadu March
+gathering,stone_quarry,Stone quarry,Mining,10,Stone block,Nulbundush Mountains; Twilight Vale
+gathering,iron_rock,Iron rock,Mining,15,Iron ore; Ruby,Twilight Vale
+gathering,coal_rock,Coal rock,Mining,30,Coal,Nulbundush Mountains; Twilight Vale
+gathering,orichalcum_rock,Orichalcum rock,Mining,40,Orichalcum ore; Topaz,Nulbundush Mountains
+gathering,gold_rock,Gold rock,Mining,40,Gold ore,Nulbundush Mountains
+gathering,mithral_rock,Mithral rock,Mining,55,Mithral ore; Sapphire,Nulbundush Mountains
+gathering,adamantine_rock,Adamantine rock,Mining,70,Adamantine ore; Emerald,Mountains Of Madness
+gathering,draconium_rock,Draconium rock,Mining,80,Draconium ore; Diamond,Mountains Of Madness
+gathering,demonite_rock,Demonite rock,Mining,90,Demonite ore; Black diamond,Mountains Of Madness
+gathering,aetherite_rock,Aetherite rock,Mining,90,Aetherite ore; Brilliant diamond,Mountains Of Madness
+gathering,scrapwood_tree,Deadfall (scrapwood),Woodcutting,1,Scrapwood logs,Llano; Qadu March
+gathering,cedar_tree,Cedar tree,Woodcutting,10,Cedar logs,Qadu March
+gathering,fir_tree,Fir tree,Woodcutting,20,Fir logs,Twilight Vale; Waltin Stronghold
+gathering,teak_tree,Teak tree,Woodcutting,30,Teak logs,Waltin Stronghold
+gathering,oak_tree,Oak tree,Woodcutting,40,Oak logs,Imperial City Of Gabrycg
+gathering,maple_tree,Maple tree,Woodcutting,50,Maple logs,Imperial City Of Gabrycg; Nulbundush Mountains
+gathering,hickory_tree,Hickory tree,Woodcutting,60,Hickory logs,Nulbundush Mountains
+gathering,bloodwood_tree,Bloodwood tree,Woodcutting,75,Bloodwood logs,Mountains Of Madness
+gathering,ebony_tree,Ebony tree,Woodcutting,90,Ebony logs,Mountains Of Madness
+gathering,pond_bluegill,Bluegill (pond),Fishing,1,Raw bluegill,Llano; Nazca Jungle
+gathering,lake_perch,Perch (lake),Fishing,1,Raw perch,Twilight Vale
+gathering,river_shad,Shad (river),Fishing,1,Raw shad,Aden; Qadu March; Waltin Stronghold
+gathering,ocean_shrimp,Shrimp (ocean),Fishing,1,Raw shrimp,Imperial City Of Gabrycg
+gathering,pond_sunfish,Sunfish (pond),Fishing,5,Raw sunfish,Llano; Nazca Jungle
+gathering,lake_cichlid,Cichlid (lake),Fishing,7,Raw cichlid,Twilight Vale
+gathering,river_loach,Loach (river),Fishing,8,Raw loach,Aden; Qadu March; Waltin Stronghold
+gathering,pond_perch,Perch (pond),Fishing,10,Raw perch,Jungle Of Portals; Nazca Jungle; Whispering Plains
+gathering,ocean_cod,Cod (ocean),Fishing,10,Raw cod,Imperial City Of Gabrycg; Wihyrst
+gathering,lake_crappie,Crappie (lake),Fishing,14,Raw crappie,Pridda Vale; Twilight Vale
+gathering,river_smallmouth,Smallmouth bass (river),Fishing,15,Raw smallmouth bass,Aden; Erhith Castle; Waltin Stronghold
+gathering,pond_bullhead,Bullhead (pond),Fishing,18,Raw bullhead,Jungle Of Portals; Toxic Jungle; Whispering Plains
+gathering,ocean_tilapia,Tilapia (ocean),Fishing,20,Raw tilapia,Imperial City Of Gabrycg; Pawn Stronghold; Wihyrst
+gathering,lake_catfish,Catfish (lake),Fishing,22,Raw catfish,Pridda Vale
+gathering,river_largemouth,Largemouth bass (river),Fishing,25,Raw largemouth bass,Braydale; Erhith Castle
+gathering,pond_catfish,Catfish (pond),Fishing,26,Raw catfish,Chine Jungle; Haunted Weald; Jungle Of Portals; Toxic Jungle
+gathering,lake_largemouth,Largemouth bass (lake),Fishing,30,Raw largemouth bass,Pridda Vale
+gathering,ocean_eel,Eel (ocean),Fishing,30,Raw eel,Caer Haloy; Citadel Of Fridala; Imperial City Of Gabrycg; Pawn Stronghold; Wihyrst
+gathering,river_trout,Trout (river),Fishing,33,Raw trout,Braydale; Great City Of Legate; Sanctuary Of Poison Tears; Waltin Stronghold
+gathering,pond_smallmouth,Smallmouth bass (pond),Fishing,34,Raw smallmouth bass,Chine Jungle; Haunted Weald; Toxic Jungle
+gathering,lake_trout,Trout (lake),Fishing,38,Raw trout,Llechy Vale
+gathering,ocean_seabass,Sea bass (ocean),Fishing,40,Raw sea bass,Caer Haloy; Citadel Of Fridala; Gafeld The City Of Bells; Pontyn Last City Of Karnoriand; Undercrypt Of The Shadow King
+gathering,river_salmon,Salmon (river),Fishing,42,Raw salmon,Coeda Forest; Gafeld The City Of Bells; Great City Of Legate; Greywood Forest; Huca Downs; Sanctuary Of Poison Tears; Shewe Castle; Udnon Woods
+gathering,pond_piranha,Piranha (pond),Fishing,45,Raw piranha,Chine Jungle; Ironwood Jungle; Peno Forest; Poisoned Weald
+gathering,lake_pike,Pike (lake),Fishing,50,Raw pike,Coenwiu Castle; Llechy Vale; Llouchy Vale
+gathering,ocean_tuna,Tuna (ocean),Fishing,50,Raw tuna,Forloroth; Gafeld The City Of Bells; Pontyn Last City Of Karnoriand; Sentinel City Of Cobluff; Undercrypt Of The Shadow King
+gathering,pond_pike,Pike (pond),Fishing,55,Raw pike,Forest Of Runes; Foxwood Forest; Mostyn Forest; Peno Forest
+gathering,river_walleye,Walleye (river),Fishing,55,Raw walleye,Coeda Forest; Greywood Forest; Huca Downs; Llynne; Shewe Castle; Tomb Of Horrors; Udnon Woods
+gathering,lake_walleye,Walleye (lake),Fishing,60,Raw walleye,Coenwiu Castle; Llechy Vale; Llouchy Vale
+gathering,ocean_swordfish,Swordfish (ocean),Fishing,62,Raw swordfish,Baford City Of Gardens; Forloroth; Ironwood Jungle; Lionevrith; Sentinel City Of Cobluff
+gathering,pond_walleye,Walleye (pond),Fishing,65,Raw walleye,Forest Of Runes; Foxwood Forest; Mostyn Forest; Poisoned Weald
+gathering,river_sturgeon,Sturgeon (river),Fishing,70,Raw sturgeon,Baford City Of Gardens; Castle Of Poison Tears; Coeda Forest; Dere Woods; Deyra Desert; Llynne; Tomb Of Horrors; Treorchy Vale
+gathering,ocean_shark,Shark (ocean),Fishing,76,Raw shark,Baford City Of Gardens; Ironwood Jungle; Lionevrith; Tamba Jungle
+gathering,river_paddlefish,Paddlefish (river),Fishing,85,Raw paddlefish,Castle Of Poison Tears; Dere Woods; Deyra Desert; Tamba Jungle; Treorchy Vale
+gathering,ocean_marlin,Marlin (ocean),Fishing,90,Raw marlin,Baford City Of Gardens; Tamba Jungle
+gathering,bird_snares,Bird snares,Hunting,1,Feather; Raw bird,Llano; Qadu March
+gathering,rabbit_warren,Rabbit warren,Hunting,5,Fur; Raw rabbit,Qadu March
+gathering,deer_trail,Deer trail,Hunting,15,Hide; Raw venison,Waltin Stronghold
+gathering,flax_patch,Flax patch,Foraging,1,Flax,Llano
+gathering,clay_pit,Clay pit,Foraging,1,Clay,Qadu March; Waltin Stronghold
+gathering,bramblecap_patch,Bramblecap patch,Foraging,1,Bramblecap,Qadu March
+gathering,sunleaf_patch,Sunleaf patch,Foraging,5,Sunleaf,Waltin Stronghold
+gathering,silverthistle_patch,Silverthistle patch,Foraging,20,Silverthistle,Twilight Vale
+gathering,riverreed_patch,Riverreed patch,Foraging,30,Riverreed,Imperial City Of Gabrycg
+gathering,frostbloom_patch,Frostbloom patch,Foraging,45,Frostbloom,Nulbundush Mountains
+gathering,emberroot_patch,Emberroot patch,Foraging,60,Emberroot,Nulbundush Mountains
+gathering,duskpetal_patch,Duskpetal patch,Foraging,75,Duskpetal,Mountains Of Madness
+gathering,voidmoss_patch,Voidmoss patch,Foraging,88,Voidmoss,Mountains Of Madness
+enemies,giant_rat,Giant rat,combat,2,Bones; Rat tail,Qadu March
+enemies,cow,Cow,combat,2,Bones; Hide; Raw beef,Twilight Vale; Waltin Stronghold
+enemies,goblin,Goblin,combat,5,Bones; Coins; Goblin tooth; Copper ore; Bronze arrow; Bronze sword,Qadu March
+enemies,bandit_archer,Bandit archer,combat,18,Bones; Coins; Smoke powder; Iron arrow; Feather; Fir shortbow,Waltin Stronghold
+enemies,giant_spider,Giant spider,combat,45,Spidersilk; Spider venom; Coins,Nulbundush Mountains
+enemies,young_dragon,Young dragon,combat,75,Bones; Dragonhide; Dragon scale; Coins,Mountains Of Madness
+enemies,lesser_demon,Lesser demon,combat,85,Bones; Coins; Demon ichor; Demonskin,Mountains Of Madness
+stations,furnace,furnace,,quality 1-8,,
+stations,anvil,anvil,,quality 1-8,,
+stations,range,range,,quality 1-8,,
+stations,workbench,workbench,,quality 1-8,,
+stations,tannery,tannery,,quality 1-8,,
+stations,sawmill,sawmill,,quality 1-8,,
+stations,alchemy_lab,alchemy lab,,quality 1-8,,
+stations,enchanting_altar,enchanting altar,,quality 1-8,,
+shops,general,General store,,tier 1-4,,
+shops,smithy,Smithy,,tier 1-4,,
+shops,bakery,Bakery,,tier 1-4,,
+shops,bar,Bar,,tier 1-4,,

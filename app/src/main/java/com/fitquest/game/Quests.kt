@@ -57,7 +57,7 @@ object Quests {
             "getting_started", "Getting Started",
             "Your adventure runs on real-world activity. Link Health Connect so your calories and steps count.",
             listOf(QuestStep("Grant Health Connect access", QuestCondition.HealthLinked)),
-            QuestReward(items = mapOf("shrimp" to 10L), coins = 25),
+            QuestReward(items = mapOf("bluegill" to 10L), coins = 25),
             next = "off_the_beaten_path",
         ),
         Quest(
@@ -73,16 +73,16 @@ object Quests {
             "Copper and tin make bronze. Mine some of each with your wooden pickaxe: tap Do on a rock, " +
                 "or leave it on auto and it'll train your lowest skill.",
             listOf(QuestStep("Mine copper and tin ore", QuestCondition.Gain(mapOf("copper_ore" to 10, "tin_ore" to 10)))),
-            QuestReward(items = mapOf("raw_shrimp" to 10L)),
+            QuestReward(items = mapOf("raw_bluegill" to 10L)),
             next = "fire_it_up",
         ),
         Quest(
             "fire_it_up", "Fire It Up",
             "There's no kitchen out here, but logs make a campfire. Gather some scrapwood, then cook the raw " +
-                "shrimp you were given. Cooking at a campfire burns more often than at a range.",
+                "bluegill you were given. Cooking at a campfire burns more often than at a range.",
             listOf(
                 QuestStep("Gather scrapwood logs", QuestCondition.Gain(mapOf("scrapwood_logs" to 5))),
-                QuestStep("Cook shrimp", QuestCondition.Gain(mapOf("shrimp" to 5))),
+                QuestStep("Cook bluegill", QuestCondition.Gain(mapOf("bluegill" to 5))),
             ),
             QuestReward(xp = mapOf(Skill.COOKING to 50.0)),
             next = "pest_control",

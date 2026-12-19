@@ -10,6 +10,8 @@ read from Health Connect powers the game. The full design is in **DESIGN.md**.
   - 1,000 active kcal with wooden tools takes a skill from level 1 to 15, on the OSRS curve.
 - **The world of Hilonde.**
   - 69 locations and 222 routes, generated from `world/hilonde_routes.csv` by `world/generate_world.py`.
+  - Location content (towns, shops, stations, resources, enemies) from `world/hilonde_content.csv`, same generator.
+    `hilonde_content_current.csv` and `content_catalog.csv` are read-only references the unit tests refresh.
   - You travel one route at a time; Agility sets the longest route you can take.
   - You can change course mid-trip, and walking already done counts toward the new route.
   - Visiting a place discovers it and reveals its neighbors.

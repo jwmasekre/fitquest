@@ -1,15 +1,24 @@
 """
-Generates app/src/main/java/com/fitquest/game/HilondeRoutes.kt from hilonde_routes.csv.
+Generates the world's Kotlin from the CSVs in this folder:
+  hilonde_routes.csv   -> app/src/main/java/com/fitquest/game/HilondeRoutes.kt
+  hilonde_content.csv  -> app/src/main/java/com/fitquest/game/HilondeContent.kt
 
 Run from the project root or this folder:  python world/generate_world.py
-Edit the spreadsheet, export to CSV, re-run, rebuild. Never edit the generated .kt by hand.
+Edit the spreadsheets, export to CSV, re-run, rebuild. Never edit the generated .kt by hand.
+
+hilonde_content_current.csv and content_catalog.csv are written by the unit tests
+(ContentReportTest) and are read-only references: what the game holds now, and every id you can use.
 """
 import csv, re, sys, collections
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE / "hilonde_routes.csv"
-OUT = HERE.parent / "app/src/main/java/com/fitquest/game/HilondeRoutes.kt"
+GAME = HERE.parent / "app/src/main/java/com/fitquest/game"
+OUT = GAME / "HilondeRoutes.kt"
+CONTENT_SRC = HERE / "hilonde_content.csv"
+CONTENT_OUT = GAME / "HilondeContent.kt"
+CATALOG = HERE / "content_catalog.csv"
 TERRAIN = ["road", "plains", "forest", "hills", "mountains", "jungle", "desert", "swamp"]
 
 def slug(name: str) -> str:
@@ -73,6 +82,112 @@ def main() -> int:
     out += ["    )", "}", ""]
     OUT.write_text("\n".join(out), encoding="utf-8")
     print(f"wrote {OUT.relative_to(HERE.parent)}: {len(names)} locations, {len(routes)} routes")
+    return content(names)
+
+def enum_names(kotlin: str, enum: str) -> set:
+    body = re.search(r"enum class " + enum + r"\b[^{]*\{(.*?)(;|\n\})", kotlin, re.S).group(1)
+    return {m.lower() for m in re.findall(r"^\s*([A-Z_]+)\(", body, re.M)}
+
+def kstr(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
+
+def split_list(v: str) -> list:
+    return [x.strip() for x in (v or "").replace(",", ";").split(";") if x.strip()]
+
+def content(names: dict) -> int:
+    kotlin = (GAME / "GameData.kt").read_text(encoding="utf-8")
+    stations, shops = enum_names(kotlin, "Station"), enum_names(kotlin, "ShopType")
+    catalog = {}
+    if CATALOG.exists():
+        with open(CATALOG, encoding="utf-8-sig", newline="") as f:
+            catalog = {r["id"]: r["column"] for r in csv.DictReader(f) if r["column"] in ("gathering", "enemies")}
+    else:
+        print("note: content_catalog.csv not found (run the unit tests once); ids are not checked here")
+
+    errors, seen, rows = [], set(), []
+    yes = lambda v: (v or "").strip().lower() in ("yes", "y", "true", "1", "x")
+    with open(CONTENT_SRC, encoding="utf-8-sig", newline="") as f:
+        for line, r in enumerate(csv.DictReader(f), start=2):
+            name = (r.get("location") or "").strip()
+            if not name:
+                continue
+            lid = slug(name)
+            if lid not in names:
+                errors.append(f"line {line}: {name!r} is not a location in hilonde_routes.csv"); continue
+            if lid in seen:
+                errors.append(f"line {line}: {name} is listed twice"); continue
+            seen.add(lid)
+
+            def tiered(col, allowed, lo, hi):
+                out = []
+                for item in split_list(r.get(col)):
+                    m = re.fullmatch(r"([a-z_ ]+?)\s*[: ]\s*(\d+)", item.lower())
+                    key = slug(m.group(1)) if m else slug(item)
+                    if key not in allowed:
+                        errors.append(f"line {line}: {col} {item!r}: unknown (use one of {', '.join(sorted(allowed))})"); continue
+                    if not m:
+                        errors.append(f"line {line}: {col} {item!r}: needs a level, like {key}:2"); continue
+                    n = int(m.group(2))
+                    if not lo <= n <= hi:
+                        errors.append(f"line {line}: {col} {item!r}: must be {lo}-{hi}"); continue
+                    out.append((key, n))
+                return out
+
+            def ids(col):
+                out = []
+                for item in split_list(r.get(col)):
+                    i = slug(item)
+                    if catalog and catalog.get(i) != col:
+                        where = f" (that's in {catalog[i]})" if i in catalog else ""
+                        errors.append(f"line {line}: {col} {item!r} is not in content_catalog.csv{where}"); continue
+                    if i not in out: out.append(i)
+                return out
+
+            def number(col):
+                v = (r.get(col) or "").strip()
+                if not v: return None
+                try: return int(float(v))
+                except ValueError:
+                    errors.append(f"line {line}: {col} = {v!r} is not a number"); return None
+
+            town = yes(r.get("town"))
+            rows.append(dict(
+                id=lid, town=town, bank=yes(r.get("bank")),
+                lot=number("lot_units"), build=number("build_units"),
+                shops=tiered("shops", shops, 1, 4), stations=tiered("stations", stations, 1, 8),
+                acts=ids("gathering") + ids("enemies"),
+                desc=(r.get("description") or "").strip(),
+            ))
+            if town and not rows[-1]["lot"]:
+                errors.append(f"line {line}: {name} is a town but has no lot_units")
+    if errors:
+        print("\n".join(errors)); return 1
+
+    out = [
+        "// GENERATED by world/generate_world.py from world/hilonde_content.csv. Do not edit by hand.",
+        "package com.fitquest.game", "",
+        "object HilondeContent {",
+        "    /** Content by location id. Names come from HilondeRoutes. */",
+        "    val locations: Map<String, Location> = listOf(",
+    ]
+    for c in sorted(rows, key=lambda c: c["id"]):
+        if not (c["town"] or c["bank"] or c["shops"] or c["stations"] or c["acts"] or c["desc"] or c["build"] is not None):
+            continue
+        args = [kstr(c["id"]), '""', kstr(c["desc"])]
+        if c["acts"]: args.append("activityIds = listOf(" + ", ".join(kstr(a) for a in c["acts"]) + ")")
+        if c["stations"]: args.append("stations = mapOf(" + ", ".join(f"Station.{k.upper()} to {n}" for k, n in c["stations"]) + ")")
+        if c["shops"]: args.append("shops = mapOf(" + ", ".join(f"ShopType.{k.upper()} to {n}" for k, n in c["shops"]) + ")")
+        if c["bank"]: args.append("hasBank = true")
+        if c["town"]: args.append("isTown = true")
+        if c["lot"]: args.append(f"lotUnits = {c['lot']}")
+        if c["build"] is not None: args.append(f"buildUnits = {c['build']}")
+        out.append("        Location(")
+        out += [f"            {a}," for a in args]
+        out.append("        ),")
+    out += ["    ).associateBy { it.id }", "}", ""]
+    CONTENT_OUT.write_text("\n".join(out), encoding="utf-8")
+    filled = sum(1 for c in rows if c["acts"] or c["stations"] or c["shops"] or c["town"])
+    print(f"wrote {CONTENT_OUT.relative_to(HERE.parent)}: {filled} of {len(names)} locations have content")
     return 0
 
 if __name__ == "__main__":

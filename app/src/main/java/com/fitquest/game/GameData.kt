@@ -195,7 +195,10 @@ data class Activity(
     val campfireOk: Boolean = false,
     /** PROCESS only. Recipe tier: the station must be at least this quality. */
     val tier: Int = 0,
-    /** PROCESS only. What a failed attempt produces instead of [outputs] (inputs are still used). */
+    /**
+     * What a failed attempt produces instead of [outputs] (inputs are still used). PROCESS recipes,
+     * and GATHER spots that can fail (fishing's carp).
+     */
     val failOutputs: List<Drop> = emptyList(),
     /** BUILD only. */
     val buildingId: String? = null,
@@ -257,11 +260,51 @@ private data class PieceDef(
     val weight: Double = 0.0,
 )
 
+/** Kinds of fishing water (DESIGN.md 23). */
+enum class Water(val displayName: String) { POND("pond"), LAKE("lake"), RIVER("river"), OCEAN("ocean") }
+
+/** What each kind of water holds and the Fishing level for each, in order. Spot ids are water_fish. */
+private val FISH_WATERS: Map<Water, List<Pair<String, Int>>> = linkedMapOf(
+    Water.POND to listOf(
+        "bluegill" to 1, "sunfish" to 5, "perch" to 10,
+        "bullhead" to 18, "catfish" to 26, "smallmouth" to 34,
+        "piranha" to 45, "pike" to 55, "walleye" to 65,
+    ),
+    Water.LAKE to listOf(
+        "perch" to 1, "cichlid" to 7, "crappie" to 14,
+        "catfish" to 22, "largemouth" to 30, "trout" to 38,
+        "pike" to 50, "walleye" to 60,
+    ),
+    Water.RIVER to listOf(
+        "shad" to 1, "loach" to 8, "smallmouth" to 15,
+        "largemouth" to 25, "trout" to 33, "salmon" to 42,
+        "walleye" to 55, "sturgeon" to 70, "paddlefish" to 85,
+    ),
+    Water.OCEAN to listOf(
+        "shrimp" to 1, "cod" to 10, "tilapia" to 20,
+        "eel" to 30, "seabass" to 40, "tuna" to 50,
+        "swordfish" to 62, "shark" to 76, "marlin" to 90,
+    ),
+)
+
+private val FISH_NAMES: Map<String, String> = mapOf(
+    "bluegill" to "Bluegill", "sunfish" to "Sunfish", "perch" to "Perch", "bullhead" to "Bullhead",
+    "catfish" to "Catfish", "smallmouth" to "Smallmouth bass", "piranha" to "Piranha", "pike" to "Pike",
+    "walleye" to "Walleye", "cichlid" to "Cichlid", "crappie" to "Crappie", "largemouth" to "Largemouth bass",
+    "trout" to "Trout", "shad" to "Shad", "loach" to "Loach", "salmon" to "Salmon", "sturgeon" to "Sturgeon",
+    "paddlefish" to "Paddlefish", "shrimp" to "Shrimp", "cod" to "Cod", "tilapia" to "Tilapia", "eel" to "Eel",
+    "seabass" to "Sea bass", "tuna" to "Tuna", "swordfish" to "Swordfish", "shark" to "Shark", "marlin" to "Marlin",
+)
+
+/** Item tier (shop stock, cooking station quality) for a fish first caught at [level]. */
+private fun fishTier(level: Int): Int = ((level + 5) / 12).coerceAtMost(8)
+
 // ------------------------------------------------------------------------------------------ content
 
 object GameData {
     const val COINS = "coins"
     const val BURNT_FOOD = "burnt_food"
+    const val CARP = "carp"
     const val START_LOCATION_ID = "llano"
     /** Project location for house and wing builds: wherever the home is. */
     const val HOME = "@home"
@@ -575,15 +618,30 @@ object GameData {
 
         // ---------------------------------------------------------------- fishing, hunting, cooking
         item(BURNT_FOOD, "Burnt food", ItemCategory.JUNK)
-        item("raw_shrimp", "Raw shrimp", ItemCategory.RAW_FOOD, 0, 2); item("shrimp", "Shrimp", ItemCategory.FOOD, 0, heal = 3)
         item("raw_bird", "Raw bird", ItemCategory.RAW_FOOD, 0, 2); item("roast_bird", "Roast bird", ItemCategory.FOOD, 0, heal = 3)
         item("raw_rabbit", "Raw rabbit", ItemCategory.RAW_FOOD, 1, 3); item("cooked_rabbit", "Cooked rabbit", ItemCategory.FOOD, 1, heal = 4)
         item("raw_beef", "Raw beef", ItemCategory.RAW_FOOD, 1, 3); item("beef", "Cooked beef", ItemCategory.FOOD, 1, heal = 5)
         item("raw_venison", "Raw venison", ItemCategory.RAW_FOOD, 2, 6); item("venison", "Venison", ItemCategory.FOOD, 2, heal = 6)
-        item("raw_trout", "Raw trout", ItemCategory.RAW_FOOD, 2, 8); item("trout", "Trout", ItemCategory.FOOD, 2, heal = 7)
 
-        activity(Activity("shrimp_spot", "Shrimp shallows", ActivityKind.GATHER, Skill.FISHING, 1, 10.0, outputs = listOf(Drop("raw_shrimp"))))
-        activity(Activity("trout_spot", "Trout stream", ActivityKind.GATHER, Skill.FISHING, 20, 50.0, outputs = listOf(Drop("raw_trout"))))
+        // Fishing (DESIGN.md 23): one spot per fish per kind of water. A fish's food stats and
+        // cooking level come from the lowest level it can be caught at anywhere.
+        item(CARP, "Carp", ItemCategory.JUNK, 0, 1)
+        val fishLevel = FISH_WATERS.values.flatten().groupBy({ it.first }, { it.second }).mapValues { it.value.min() }
+        for ((key, level) in fishLevel.entries.sortedBy { it.value }) {
+            val name = FISH_NAMES.getValue(key)
+            val tier = fishTier(level)
+            item("raw_$key", "Raw ${name.lowercase()}", ItemCategory.RAW_FOOD, tier, (2 + 0.3 * level + 0.004 * level * level).roundToInt())
+            item(key, name, ItemCategory.FOOD, tier, heal = 3 + level / 5)
+        }
+        for ((water, fish) in FISH_WATERS) for ((key, level) in fish) {
+            activity(
+                Activity(
+                    "${water.name.lowercase()}_$key", "${FISH_NAMES.getValue(key)} (${water.displayName})",
+                    ActivityKind.GATHER, Skill.FISHING, level, 12.0 + 1.5 * level,
+                    outputs = listOf(Drop("raw_$key")), failOutputs = listOf(Drop(CARP)),
+                )
+            )
+        }
         activity(
             Activity(
                 "bird_snares", "Bird snares", ActivityKind.GATHER, Skill.HUNTING, 1, 12.0,
@@ -611,12 +669,13 @@ object GameData {
                 failOutputs = listOf(Drop(BURNT_FOOD)),
             )
         )
-        cook("raw_shrimp", "shrimp", "shrimp", 1, 30.0, 0, campfire = true)
         cook("raw_bird", "roast_bird", "bird", 1, 30.0, 0, campfire = true)
         cook("raw_rabbit", "cooked_rabbit", "rabbit", 1, 30.0, 1, campfire = true)
         cook("raw_beef", "beef", "beef", 1, 30.0, 1, campfire = true)
         cook("raw_venison", "venison", "venison", 15, 60.0, 2, campfire = true)
-        cook("raw_trout", "trout", "trout", 20, 70.0, 2, campfire = false)
+        for ((key, level) in fishLevel.entries.sortedBy { it.value }) {
+            cook("raw_$key", key, FISH_NAMES.getValue(key).lowercase(), level, 30.0 + 2.0 * level, fishTier(level), campfire = level < 20)
+        }
 
         // ---------------------------------------------------------------- construction materials
         item("clay", "Clay", ItemCategory.COMPONENT, 0, 2)
@@ -898,75 +957,15 @@ object GameData {
         EquipSlot.WEAPON to "wooden_sword",
     )
 
-    /**
-     * TEMPORARY: the old placeholder map's content, moved onto Hilonde locations at similar
-     * distances from Llano until each location's resources and services are designed.
-     * Names come from the route data; every other Hilonde location starts empty.
-     */
-    private val placeholderContent: Map<String, Location> = listOf(
-        Location(
-            "llano", "Ashford", "A riverside town with a bank, forge and kitchens.",
-            listOf("shrimp_spot", "scrapwood_tree", "flax_patch", "bird_snares"),
-            stations = mapOf(
-                Station.FURNACE to 2, Station.ANVIL to 2, Station.RANGE to 2, Station.WORKBENCH to 2, Station.ALCHEMY_LAB to 2,
-            ),
-            shops = mapOf(ShopType.GENERAL to 1, ShopType.SMITHY to 1, ShopType.BAKERY to 1),
-            hasBank = true, isTown = true, lotUnits = 12,
-        ),
-        Location(
-            "qadu_march", "Brindle Hollow", "Copper and tin outcrops, light woods and some pests.",
-            listOf(
-                "copper_rock", "tin_rock", "scrapwood_tree", "cedar_tree", "clay_pit", "bramblecap_patch",
-                "rabbit_warren", "bird_snares", "giant_rat", "goblin",
-            ),
-        ),
-        Location(
-            "waltin_stronghold", "Millbrook", "A mill town on a trout stream, known for its tannery. Bandits lurk on the road.",
-            listOf("trout_spot", "fir_tree", "teak_tree", "sunleaf_patch", "clay_pit", "deer_trail", "cow", "bandit_archer"),
-            stations = mapOf(
-                Station.RANGE to 3, Station.WORKBENCH to 3, Station.TANNERY to 3, Station.SAWMILL to 3, Station.ALCHEMY_LAB to 3,
-            ),
-            shops = mapOf(ShopType.GENERAL to 2, ShopType.BAKERY to 2, ShopType.BAR to 2),
-            isTown = true, lotUnits = 10,
-        ),
-        Location(
-            "twilight_vale", "Ironvale Quarry", "Iron and coal seams with a mining-camp furnace.",
-            listOf("iron_rock", "coal_rock", "stone_quarry", "fir_tree", "silverthistle_patch", "cow"),
-            stations = mapOf(Station.FURNACE to 3),
-        ),
-        Location(
-            "imperial_city_of_gabrycg", "Kestrel Harbor", "A busy port with every kind of workshop.",
-            listOf("trout_spot", "oak_tree", "maple_tree", "riverreed_patch"),
-            // Top-quality stations here until Construction lets players build their own.
-            stations = mapOf(
-                Station.FURNACE to 8, Station.ANVIL to 8, Station.RANGE to 6, Station.WORKBENCH to 8,
-                Station.TANNERY to 7, Station.SAWMILL to 8, Station.ALCHEMY_LAB to 6,
-            ),
-            shops = mapOf(ShopType.GENERAL to 4, ShopType.SMITHY to 4, ShopType.BAKERY to 4, ShopType.BAR to 4),
-            hasBank = true, isTown = true, lotUnits = 16,
-        ),
-        Location(
-            "nulbundush_mountains", "Ember Peaks", "High mountain seams of orichalcum and mithral, webbed with spider nests.",
-            listOf(
-                "orichalcum_rock", "mithral_rock", "gold_rock", "coal_rock", "stone_quarry", "maple_tree", "hickory_tree",
-                "frostbloom_patch", "emberroot_patch", "giant_spider",
-            ),
-        ),
-        Location(
-            "mountains_of_madness", "Dragon's Maw", "Scorched badlands where the rarest ores surface.",
-            listOf(
-                "adamantine_rock", "draconium_rock", "demonite_rock", "aetherite_rock",
-                "bloodwood_tree", "ebony_tree", "duskpetal_patch", "voidmoss_patch", "young_dragon", "lesser_demon",
-            ),
-            stations = mapOf(Station.ENCHANTING_ALTAR to 8),
-        ),
-    ).associateBy { it.id }
-
     val routes: List<RouteDef> = HilondeRoutes.routes
 
-    /** Every Hilonde location; placeholder content where it's been placed, empty otherwise. */
+    /**
+     * Every Hilonde location: names from world/hilonde_routes.csv, content from
+     * world/hilonde_content.csv (both generated by world/generate_world.py). Places with no
+     * content row are empty.
+     */
     val locations: Map<String, Location> = HilondeRoutes.names.mapValues { (id, name) ->
-        placeholderContent[id]?.copy(name = name) ?: Location(id, name, "")
+        HilondeContent.locations[id]?.copy(name = name) ?: Location(id, name, "")
     }
 
     /** Routes leaving each location. */

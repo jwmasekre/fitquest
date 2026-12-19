@@ -68,6 +68,12 @@ object Balance {
     const val FAIL_BASE_CHANCE = 0.45
     const val FAIL_DROP_PER_LEVEL = 0.025
     const val FAIL_DROP_PER_STATION_TIER = 0.05
+
+    // ---- gathering failure: fishing catches carp (DESIGN.md 23)
+    const val GATHER_FAIL_BASE_CHANCE = 0.35
+    const val GATHER_FAIL_DROP_PER_LEVEL = 0.015
+    /** Reached 20 levels over the spot. */
+    const val GATHER_FAIL_MIN_CHANCE = 0.05
     /** A campfire counts as a station this many tiers below the recipe. */
     const val CAMPFIRE_TIER_PENALTY = 2
 

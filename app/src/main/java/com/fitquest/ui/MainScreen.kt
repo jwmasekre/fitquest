@@ -243,6 +243,46 @@ private fun LazyListScope.activityGroup(
     }
 }
 
+/**
+ * The activity groups for a place. [view] is the state the rows are judged against: the current
+ * state, or the state on arrival when planning ahead. Buttons always act on the real game.
+ */
+private fun LazyListScope.activitySections(
+    game: GameState,
+    view: GameState,
+    vm: MainViewModel,
+    sections: Sections,
+    keyPrefix: String,
+) {
+    val visible = GameRules.visibleActivities(view)
+    activityGroup(
+        keyPrefix + "gather", "Gather", visible.filter { it.kind == ActivityKind.GATHER }, view, vm, sections,
+        defaultOpen = true, filter = false,
+    )
+    activityGroup(
+        keyPrefix + "fight", "Fight", visible.filter { it.kind == ActivityKind.COMBAT }, view, vm, sections,
+        defaultOpen = false, filter = false,
+        header = {
+            item(key = keyPrefix + "styles") { StyleChips(game, vm) }
+            item(key = keyPrefix + "combat_settings") { CombatSettings(game, vm) }
+        },
+    )
+    visible.filter { it.kind == ActivityKind.PROCESS }
+        .groupBy { it.skill }
+        .toSortedMap(compareBy<Skill?> { it?.ordinal ?: -1 })
+        .forEach { (skill, list) ->
+            activityGroup(
+                keyPrefix + "proc_${skill?.name}", skill?.displayName ?: "Make", list, view, vm, sections,
+                defaultOpen = false, filter = true,
+                subgroup = if (skill == Skill.SMITHING || skill == Skill.CRAFTING) ::materialOf else null,
+            )
+        }
+    activityGroup(
+        keyPrefix + "build", "Build", visible.filter { it.kind == ActivityKind.BUILD }, view, vm, sections,
+        defaultOpen = false, filter = true,
+    )
+}
+
 private fun LazyListScope.worldTab(
     game: GameState,
     status: UiStatus,
@@ -274,34 +314,7 @@ private fun LazyListScope.worldTab(
         }
         item(key = "home") { HomeCard(game, vm) }
 
-        // ---- activities, grouped
-        val visible = GameRules.visibleActivities(game)
-        activityGroup(
-            "gather", "Gather", visible.filter { it.kind == ActivityKind.GATHER }, game, vm, sections,
-            defaultOpen = true, filter = false,
-        )
-        activityGroup(
-            "fight", "Fight", visible.filter { it.kind == ActivityKind.COMBAT }, game, vm, sections,
-            defaultOpen = false, filter = false,
-            header = {
-                item(key = "styles") { StyleChips(game, vm) }
-                item(key = "combat_settings") { CombatSettings(game, vm) }
-            },
-        )
-        visible.filter { it.kind == ActivityKind.PROCESS }
-            .groupBy { it.skill }
-            .toSortedMap(compareBy<Skill?> { it?.ordinal ?: -1 })
-            .forEach { (skill, list) ->
-                activityGroup(
-                    "proc_${skill?.name}", skill?.displayName ?: "Make", list, game, vm, sections,
-                    defaultOpen = false, filter = true,
-                    subgroup = if (skill == Skill.SMITHING || skill == Skill.CRAFTING) ::materialOf else null,
-                )
-            }
-        activityGroup(
-            "build", "Build", visible.filter { it.kind == ActivityKind.BUILD }, game, vm, sections,
-            defaultOpen = false, filter = true,
-        )
+        activitySections(game, game, vm, sections, keyPrefix = "")
 
         // ---- shops
         GameRules.shopsHere(game).forEach { (shop, tier) ->
@@ -322,6 +335,42 @@ private fun LazyListScope.worldTab(
                 }
             }
         }
+    }
+
+    // ---- planning ahead: set up the destination's jobs on the move (DESIGN.md 12.1)
+    game.travel?.let { trip ->
+        val destination = GameData.locations[trip.toId]
+        val ahead = GameRules.planAheadState(game)
+        item(key = "ahead") {
+            Column {
+                SectionTitle("When you arrive at ${destination?.name ?: trip.toId}")
+                if (ahead == null) {
+                    Text(
+                        "You haven't been here yet, so you don't know what's there. Queued jobs that can run " +
+                            "here will start when you arrive; otherwise calories go to your lowest skill.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    val stations = GameRules.stationsHere(ahead).entries.joinToString { "${it.key.displayName} (q${it.value})" }
+                    Text(
+                        "Queue jobs or pick an activity now; they start as soon as you arrive." +
+                            (if (stations.isNotEmpty()) "\nStations: $stations" else "") +
+                            (if (ahead.location.hasBank) "\nBank available" else ""),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    val pick = game.selectedActivityId?.let { GameData.activities[it]?.name }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "On arrival, calories go to: " + (GameRules.plan(ahead)?.activity?.name ?: pick ?: "your lowest skill (auto)"),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (game.selectedActivityId != null) TextButton(onClick = { vm.selectActivity(null) }) { Text("Use auto") }
+                    }
+                }
+            }
+        }
+        if (ahead != null) activitySections(game, ahead, vm, sections, keyPrefix = "ahead_")
     }
 
     game.move?.let { move ->
@@ -912,11 +961,16 @@ private fun ItemRow(name: String, qty: Long?, price: String? = null, actions: @C
 // ============================================================================ Queue
 
 private fun LazyListScope.queueTab(game: GameState, vm: MainViewModel) {
-    val current = GameRules.plan(game)
+    // While travelling to a visited place, judge jobs by the destination (DESIGN.md 12.1).
+    val ahead = GameRules.planAheadState(game)
+    val judge = ahead ?: game
+    val current = GameRules.plan(judge)
+    val arrivingAt = game.travel?.let { GameData.locations[it.toId]?.name }
     item {
         Text(
             "Jobs ${game.queue.size}/${GameRules.queueSlots(game)}. Add jobs from the World tab. " +
-                "Jobs that can't run here are skipped until they can.",
+                "Jobs that can't run here are skipped until they can." +
+                (if (ahead != null) " Showing how they'll run when you reach $arrivingAt." else ""),
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -924,10 +978,10 @@ private fun LazyListScope.queueTab(game: GameState, vm: MainViewModel) {
     itemsIndexed(game.queue) { i, job ->
         val a = GameData.activities[job.activityId]
         val running = current?.jobIndex == i
-        val blocker = a?.let { GameRules.blocker(game, it) }
+        val blocker = a?.let { GameRules.blocker(judge, it) }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text("${i + 1}. ${a?.name ?: job.activityId}" + if (running) "  (running)" else "")
+                Text("${i + 1}. ${a?.name ?: job.activityId}" + if (running) (if (ahead != null) "  (first on arrival)" else "  (running)") else "")
                 Text(
                     (job.target?.let { "${job.done} / $it" } ?: "${job.done} done · until it can't") +
                         (if (!running && blocker != null) " · skipped: $blocker" else ""),

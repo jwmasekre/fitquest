@@ -141,6 +141,30 @@ object GameRules {
 
     // ---------------------------------------------------------------- what can be done
 
+    /**
+     * The state the moment the current trip ends: at the destination, home moved if this trip is the
+     * move. The selection is kept only if it can run there. null when not travelling.
+     */
+    fun arrivalState(s: GameState): GameState? {
+        val t = s.travel ?: return null
+        val move = s.move
+        val home = s.home
+        val moved = if (move != null && home != null && move.toTownId == t.toId) {
+            s.copy(home = home.copy(townId = t.toId), move = null)
+        } else s
+        val arrived = moved.copy(travel = null, locationId = t.toId, discovered = s.discovered + t.toId)
+        val keep = arrived.selectedActivityId?.let { GameData.activities[it] }?.let { canRun(arrived, it) } == true
+        return if (keep) arrived else arrived.copy(selectedActivityId = null)
+    }
+
+    /**
+     * Planning ahead (DESIGN.md 12.1): while travelling to a place the player has visited, the World
+     * tab shows what's there as of arrival, so jobs and a selection can be set up on the move.
+     * null when not travelling or the destination hasn't been visited.
+     */
+    fun planAheadState(s: GameState): GameState? =
+        s.travel?.takeIf { it.toId in s.discovered }?.let { arrivalState(s) }
+
     /** null when the activity can be done right now; otherwise a short reason why not. */
     fun blocker(s: GameState, a: Activity): String? {
         if (s.isTravelling) return "Travelling"

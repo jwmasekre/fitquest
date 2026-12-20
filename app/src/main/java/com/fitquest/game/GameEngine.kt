@@ -107,7 +107,9 @@ class GameEngine(private val rng: Random = Random.Default) {
     fun selectActivity(state: GameState, activityId: String?): GameState {
         if (activityId == null) return state.copy(selectedActivityId = null)
         val a = GameData.activities[activityId] ?: return state
-        return if (GameRules.canRun(state, a)) state.copy(selectedActivityId = activityId) else state
+        // While travelling to a visited place, pick what to do on arrival (DESIGN.md 12.1).
+        val judgeBy = if (state.isTravelling) GameRules.planAheadState(state) ?: return state else state
+        return if (GameRules.canRun(judgeBy, a)) state.copy(selectedActivityId = activityId) else state
     }
 
     fun setCombatStyle(state: GameState, style: CombatStyle): GameState =
@@ -751,19 +753,10 @@ class GameEngine(private val rng: Random = Random.Default) {
         val progressed = travel.copy(progressMeters = travel.progressMeters + meters)
         return if (progressed.remainingMeters <= 0.0) {
             events += GameEvent.Arrived(travel.toId)
-            val move = state.move
-            val home = state.home
-            val moved = if (move != null && home != null && move.toTownId == travel.toId) {
-                events += GameEvent.HomeMoved(travel.toId)
-                state.copy(home = home.copy(townId = travel.toId), move = null)
-            } else state
-            moved.copy(
-                travel = null,
-                locationId = travel.toId,
-                discovered = state.discovered + travel.toId,
-                selectedActivityId = null,
-                sinceLastOpen = state.sinceLastOpen.copy(arrivals = state.sinceLastOpen.arrivals + travel.toId),
-            )
+            if (state.move?.toTownId == travel.toId && state.home != null) events += GameEvent.HomeMoved(travel.toId)
+            // Queued jobs carry over and run here if they can; so does a selection planned on the way.
+            val arrived = GameRules.arrivalState(state.copy(travel = progressed)) ?: return state
+            arrived.copy(sinceLastOpen = state.sinceLastOpen.copy(arrivals = state.sinceLastOpen.arrivals + travel.toId))
         } else {
             state.copy(travel = progressed)
         }

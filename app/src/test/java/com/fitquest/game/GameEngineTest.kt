@@ -1,6 +1,7 @@
 package com.fitquest.game
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -894,5 +895,64 @@ class FishingTest {
         val fish = s.countOf("raw_bluegill") + (s.bank["raw_bluegill"] ?: 0L)
         assertTrue("caught carp", carp > 0)
         assertTrue("caught bluegill", fish > carp)
+    }
+}
+
+class PlanAheadTest {
+    private val engine = GameEngine(Random(3))
+    private val now = 1_700_000_000_000L
+
+    /** At Llano, on the way to Qadu March (1,050 m), having been there before or not. */
+    private fun onTheWay(visited: Boolean): GameState {
+        val start = GameState(
+            lastOpenedEpochMs = now,
+            discovered = if (visited) setOf("llano", "qadu_march") else setOf("llano"),
+        )
+        return engine.startTravel(start, "qadu_march").also { assertNotNull(it.travel) }
+    }
+
+    @Test fun onlyVisitedDestinationsCanBePlannedFor() {
+        val ahead = GameRules.planAheadState(onTheWay(visited = true))!!
+        assertEquals("qadu_march", ahead.locationId)
+        assertNull(ahead.travel)
+        assertTrue("copper_rock" in GameRules.visibleActivities(ahead).map { it.id })
+        assertNull(GameRules.planAheadState(onTheWay(visited = false)))
+        assertNull(GameRules.planAheadState(GameState()))
+    }
+
+    @Test fun selectingOnTheWayPicksWhatToDoOnArrival() {
+        val s = engine.selectActivity(onTheWay(visited = true), "copper_rock")
+        assertEquals("copper_rock", s.selectedActivityId)
+        // Not at the destination: refused.
+        assertNull(engine.selectActivity(onTheWay(visited = true), "pond_bluegill").selectedActivityId)
+        // Unknown destination: refused.
+        assertNull(engine.selectActivity(onTheWay(visited = false), "copper_rock").selectedActivityId)
+
+        // Walk the whole way plus spare calories: the selection survives arrival and gets them.
+        val arrived = engine.applyEnergy(s, 400.0, 400.0, 1_100.0, now).state
+        assertEquals("qadu_march", arrived.locationId)
+        assertEquals("copper_rock", arrived.selectedActivityId)
+        assertTrue(arrived.countOf("copper_ore") > 0)
+    }
+
+    @Test fun jobsQueuedOnTheWayRunOnArrival() {
+        val s0 = engine.enqueue(onTheWay(visited = true), "tin_rock", 5)
+        val walking = engine.applyEnergy(s0, 50.0, 50.0, 500.0, now).state
+        assertTrue(walking.isTravelling)
+        assertEquals(0L, walking.countOf("tin_ore"))
+
+        val arrived = engine.applyEnergy(walking, 1_000.0, 1_000.0, 600.0, now).state
+        assertFalse(arrived.isTravelling)
+        assertEquals(5L, arrived.countOf("tin_ore"))
+        assertTrue(arrived.queue.isEmpty())
+    }
+
+    @Test fun aSelectionThatCantRunOnArrivalFallsBackToAuto() {
+        // Picked at Llano before leaving, then a trip to a place without it.
+        val trip = engine.startTravel(GameState(lastOpenedEpochMs = now), "qadu_march")
+            .copy(selectedActivityId = "pond_bluegill")
+        val arrived = engine.applyEnergy(trip, 0.0, 0.0, 1_100.0, now).state
+        assertEquals("qadu_march", arrived.locationId)
+        assertNull(arrived.selectedActivityId)
     }
 }

@@ -623,7 +623,7 @@ At Construction thresholds, the player builds more efficiently, so the same loca
 
 ## 12. Job queue
 
-The player can queue jobs, for example "Mine 100 copper → Smelt all bronze → Cook all shrimp".
+The player can queue jobs, for example "Mine 100 copper → Smelt all bronze → Cook all bluegill".
 
 - **Total level** (the sum of all skill levels) sets the queue size. A new character has a total
   of 27, because Health starts at 10.
@@ -646,6 +646,21 @@ The player can queue jobs, for example "Mine 100 copper → Smelt all bronze →
   not deleted**. The queue moves on, and the skipped job runs later when it becomes possible.
 - With nothing runnable, calories go to the auto activity (the lowest skill).
 - Travel stays separate from the queue. Calories while travelling always train Agility.
+
+### 12.1 Planning ahead while travelling
+
+So a walk or run never has to stop to set up the queue:
+
+- While travelling to a place the player **has visited**, the World tab shows **"When you arrive at
+  X"** with that place's resources, enemies and recipes (by its stations), judged as of arrival.
+  Queue and Do work from there.
+- A place never visited shows only that it's unknown. Jobs already queued still run there if they can.
+- **Queued jobs** run the moment the player arrives, with any calories left over from the same sync.
+  The Queue tab shows which job will run first on arrival and which will be skipped there.
+- **A selection** (Do) made on the way is kept on arrival. A selection that can't run at the
+  destination (for example one left over from before leaving) falls back to auto.
+- Starting a new trip still clears the selection. Changing course keeps the queue; anything that
+  doesn't fit the new destination is skipped as usual.
 
 ---
 

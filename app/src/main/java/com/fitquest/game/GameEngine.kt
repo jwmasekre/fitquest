@@ -127,6 +127,8 @@ class GameEngine(private val rng: Random = Random.Default) {
 
     fun setDevAtlasShowUnknown(state: GameState, show: Boolean): GameState = state.copy(devAtlasShowUnknown = show)
 
+    fun setActionButtons(state: GameState, on: Boolean): GameState = state.copy(actionButtons = on)
+
     fun setDefeatOption(state: GameState, option: DefeatOption): GameState = state.copy(defeatOption = option)
 
     fun setAutoEatThreshold(state: GameState, fraction: Double): GameState =

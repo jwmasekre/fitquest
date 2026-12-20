@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Skill icons are looked up by name at runtime (MainScreen.skillIconId), so release-build
-     resource shrinking can't see them being used. Keep them. -->
+<!-- Icons are looked up by name at runtime (ActionButtons.kt, MainScreen.skillIconId), so
+     release-build resource shrinking can't see them being used. Keep them. -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/skill_*" />
+    tools:keep="@drawable/skill_*,@drawable/item_*,@drawable/activity_*,@drawable/enemy_*,@drawable/building_*,@drawable/material_*,@drawable/shop_*" />

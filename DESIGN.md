@@ -1077,3 +1077,33 @@ of water, with id `water_fish` (for example `pond_bluegill`, `lake_perch`), plac
   follows route cost from Llano, so the low fish are near home and sturgeon, paddlefish, shark and
   marlin are on the far side (Baford, Tamba Jungle, Ironwood Jungle, Lionevrith). The tutorial uses
   bluegill in place of shrimp.
+
+---
+
+## 24. Button layout (setting)
+
+Settings → "Show activities as: Lists / Buttons". Lists is the original collapsible layout;
+Buttons replaces it on the World tab (and when planning ahead) with tappable icons:
+
+- **Gather:** a button per skill with spots here (Fishing at Llano). Tap it for that skill's spots
+  (bluegill, sunfish).
+- **Fight:** combat style and settings, then the enemies.
+- **Process:** a button per skill. Smithing and Crafting go a step further: tap the skill for its
+  materials (Bronze, Iron, Cedar...), then a material for its recipes. Other skills go straight to
+  recipes.
+- **Build:** the builds.
+- **Shops:** a button per shop, then its stock.
+- **Travel** stays a list for now.
+
+Skill, material and shop buttons show a ready/total count. Spot, enemy, recipe and build tiles are
+rectangles: the icon, then your level / the required level (enemies show their level), then the
+count and icon of each item one action uses. Tiles that can't be done are grayed out; the current
+pick is outlined. Tapping a tile opens its details with Do and Queue. Tapping a picked button again
+closes it.
+
+**Icons** are PNGs in `res/drawable-nodpi`, found by name, so new art needs no code changes:
+`skill_<skill>`, `item_<item id>` (spots and recipes use their first output's icon),
+`activity_<id>` (overrides the item icon), `enemy_<id>`, `building_<id>`, `material_<name>`
+(`material_bronze`, `material_flax_cloth`), `shop_<type>` (`shop_general`). Anything without an
+icon shows the first few letters of its name, minus words its whole group shares ("Dagger" rather
+than "Bronze dagger" under Bronze).

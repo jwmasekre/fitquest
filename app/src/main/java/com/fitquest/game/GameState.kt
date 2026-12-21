@@ -66,6 +66,8 @@ data class GameState(
     val devTravelScale: Double = 1.0,
     /** Atlas routes through undiscovered places: true = show them as "???", false = avoid them. */
     val devAtlasShowUnknown: Boolean = true,
+    /** World tab layout: false = collapsible lists, true = icon buttons (DESIGN.md 24). */
+    val actionButtons: Boolean = false,
 
     // ---- quests
     val quest: QuestState? = QuestState(Quests.FIRST),

@@ -74,6 +74,7 @@ import com.fitquest.game.ToolMaterial
 import com.fitquest.game.Wood
 import com.fitquest.game.QuestState
 import com.fitquest.game.Quests
+import com.fitquest.game.ShopType
 import com.fitquest.game.Skill
 import com.fitquest.game.SkillCategory
 import com.fitquest.game.Summary
@@ -98,6 +99,12 @@ fun MainScreen(
     skillDetail?.let { SkillDetailDialog(game, it, onDismiss = { skillDetail = null }) }
 
     status.welcomeBack?.let { WelcomeBackDialog(it, onDismiss = { vm.dismissWelcomeBack() }) }
+    // Button layout: the activity a tile was tapped for, judged here or on arrival (planning ahead).
+    sections.pick(OPEN_ACTIVITY)?.let { id ->
+        val a = GameData.activities[id]
+        val view = if (sections.pick(OPEN_AHEAD) != null) GameRules.planAheadState(game) else game
+        if (a != null && view != null) ActivityDialog(view, a, vm, onDismiss = { sections.setPick(OPEN_ACTIVITY, null) })
+    }
 
     val layoutDirection = LocalLayoutDirection.current
     Scaffold(
@@ -147,18 +154,24 @@ fun MainScreen(
 // ============================================================================ World
 
 /** Which World-tab groups are expanded, and which show locked entries too. Survives tab switches. */
-private class Sections(
+internal class Sections(
     private val open: SnapshotStateMap<String, Boolean>,
     private val all: SnapshotStateMap<String, Boolean>,
+    /** Button layout: which skill/material/shop button is picked in each group. */
+    private val picks: SnapshotStateMap<String, String> = mutableStateMapOf(),
 ) {
     fun isOpen(key: String, default: Boolean): Boolean = open[key] ?: default
     fun toggle(key: String, default: Boolean) { open[key] = !isOpen(key, default) }
     fun showAll(key: String): Boolean = all[key] ?: false
     fun toggleAll(key: String) { all[key] = !showAll(key) }
+    fun pick(key: String): String? = picks[key]
+    /** Tapping the picked button again closes it. */
+    fun togglePick(key: String, value: String) { if (picks[key] == value) picks.remove(key) else picks[key] = value }
+    fun setPick(key: String, value: String?) { if (value == null) picks.remove(key) else picks[key] = value }
 }
 
 /** A tappable group header; the group's items are only added while it's open. */
-private fun LazyListScope.section(
+internal fun LazyListScope.section(
     key: String,
     title: String,
     sections: Sections,
@@ -184,7 +197,7 @@ private val metalsByPrefix = ToolMaterial.entries.filter { it.isMetal }
 private val hidesLongestFirst = Hide.entries.sortedByDescending { it.itemId.length } // tough_leather before leather
 
 /** The source material a recipe is filed under: Bronze, Cedar, Leather, Flax & cloth... */
-private fun materialOf(a: Activity): String {
+internal fun materialOf(a: Activity): String {
     val ids = a.outputs.map { it.itemId } + a.inputs.keys // the product names it best; fall back to inputs
     for (id in ids) {
         metalsByPrefix.firstOrNull { id.startsWith(it.idPrefix + "_") }?.let { return it.displayName }
@@ -243,6 +256,65 @@ private fun LazyListScope.activityGroup(
     }
 }
 
+/**
+ * The activity groups for a place. [view] is the state the rows are judged against: the current
+ * state, or the state on arrival when planning ahead. Buttons always act on the real game.
+ */
+private fun LazyListScope.activitySections(
+    game: GameState,
+    view: GameState,
+    vm: MainViewModel,
+    sections: Sections,
+    keyPrefix: String,
+) {
+    if (game.actionButtons) return actionButtonSections(game, view, vm, sections, keyPrefix)
+    val visible = GameRules.visibleActivities(view)
+    activityGroup(
+        keyPrefix + "gather", "Gather", visible.filter { it.kind == ActivityKind.GATHER }, view, vm, sections,
+        defaultOpen = true, filter = false,
+    )
+    activityGroup(
+        keyPrefix + "fight", "Fight", visible.filter { it.kind == ActivityKind.COMBAT }, view, vm, sections,
+        defaultOpen = false, filter = false,
+        header = {
+            item(key = keyPrefix + "styles") { StyleChips(game, vm) }
+            item(key = keyPrefix + "combat_settings") { CombatSettings(game, vm) }
+        },
+    )
+    visible.filter { it.kind == ActivityKind.PROCESS }
+        .groupBy { it.skill }
+        .toSortedMap(compareBy<Skill?> { it?.ordinal ?: -1 })
+        .forEach { (skill, list) ->
+            activityGroup(
+                keyPrefix + "proc_${skill?.name}", skill?.displayName ?: "Make", list, view, vm, sections,
+                defaultOpen = false, filter = true,
+                subgroup = if (skill == Skill.SMITHING || skill == Skill.CRAFTING) ::materialOf else null,
+            )
+        }
+    activityGroup(
+        keyPrefix + "build", "Build", visible.filter { it.kind == ActivityKind.BUILD }, view, vm, sections,
+        defaultOpen = false, filter = true,
+    )
+}
+
+/** A shop's coins line and stock, with buy buttons. */
+internal fun LazyListScope.shopStock(game: GameState, vm: MainViewModel, shop: ShopType, tier: Int) {
+    item(key = "coins_${shop.name}") {
+        Text("You have ${formatCoins(game.coins)}", style = MaterialTheme.typography.bodySmall)
+    }
+    items(GameData.shopStock(shop, tier), key = { "stock_" + shop.name + it.id }) { stock ->
+        val canAfford = game.coins >= stock.value
+        val room = GameRules.hasRoomFor(game, stock.id)
+        ItemRow(stock.name, null, price = "${formatCoins(stock.value.toLong())} each") {
+            TextButton(onClick = { vm.buy(shop, stock.id, 1) }, enabled = canAfford && room) { Text("Buy") }
+            TextButton(
+                onClick = { vm.buy(shop, stock.id, 10) },
+                enabled = game.coins >= stock.value * 10L && room,
+            ) { Text("×10") }
+        }
+    }
+}
+
 private fun LazyListScope.worldTab(
     game: GameState,
     status: UiStatus,
@@ -274,54 +346,54 @@ private fun LazyListScope.worldTab(
         }
         item(key = "home") { HomeCard(game, vm) }
 
-        // ---- activities, grouped
-        val visible = GameRules.visibleActivities(game)
-        activityGroup(
-            "gather", "Gather", visible.filter { it.kind == ActivityKind.GATHER }, game, vm, sections,
-            defaultOpen = true, filter = false,
-        )
-        activityGroup(
-            "fight", "Fight", visible.filter { it.kind == ActivityKind.COMBAT }, game, vm, sections,
-            defaultOpen = false, filter = false,
-            header = {
-                item(key = "styles") { StyleChips(game, vm) }
-                item(key = "combat_settings") { CombatSettings(game, vm) }
-            },
-        )
-        visible.filter { it.kind == ActivityKind.PROCESS }
-            .groupBy { it.skill }
-            .toSortedMap(compareBy<Skill?> { it?.ordinal ?: -1 })
-            .forEach { (skill, list) ->
-                activityGroup(
-                    "proc_${skill?.name}", skill?.displayName ?: "Make", list, game, vm, sections,
-                    defaultOpen = false, filter = true,
-                    subgroup = if (skill == Skill.SMITHING || skill == Skill.CRAFTING) ::materialOf else null,
-                )
-            }
-        activityGroup(
-            "build", "Build", visible.filter { it.kind == ActivityKind.BUILD }, game, vm, sections,
-            defaultOpen = false, filter = true,
-        )
+        activitySections(game, game, vm, sections, keyPrefix = "")
 
         // ---- shops
-        GameRules.shopsHere(game).forEach { (shop, tier) ->
-            section("shop_${shop.name}", "${shop.displayName} (tier $tier)", sections, defaultOpen = false) {
-                item(key = "coins_${shop.name}") {
-                    Text("You have ${formatCoins(game.coins)}", style = MaterialTheme.typography.bodySmall)
+        if (game.actionButtons) {
+            shopButtons(game, vm, sections)
+        } else {
+            GameRules.shopsHere(game).forEach { (shop, tier) ->
+                section("shop_${shop.name}", "${shop.displayName} (tier $tier)", sections, defaultOpen = false) {
+                    shopStock(game, vm, shop, tier)
                 }
-                items(GameData.shopStock(shop, tier), key = { "stock_" + shop.name + it.id }) { stock ->
-                    val canAfford = game.coins >= stock.value
-                    val room = GameRules.hasRoomFor(game, stock.id)
-                    ItemRow(stock.name, null, price = "${formatCoins(stock.value.toLong())} each") {
-                        TextButton(onClick = { vm.buy(shop, stock.id, 1) }, enabled = canAfford && room) { Text("Buy") }
-                        TextButton(
-                            onClick = { vm.buy(shop, stock.id, 10) },
-                            enabled = game.coins >= stock.value * 10L && room,
-                        ) { Text("×10") }
+            }
+        }
+    }
+
+    // ---- planning ahead: set up the destination's jobs on the move (DESIGN.md 12.1)
+    game.travel?.let { trip ->
+        val destination = GameData.locations[trip.toId]
+        val ahead = GameRules.planAheadState(game)
+        item(key = "ahead") {
+            Column {
+                SectionTitle("When you arrive at ${destination?.name ?: trip.toId}")
+                if (ahead == null) {
+                    Text(
+                        "You haven't been here yet, so you don't know what's there. Queued jobs that can run " +
+                            "here will start when you arrive; otherwise calories go to your lowest skill.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    val stations = GameRules.stationsHere(ahead).entries.joinToString { "${it.key.displayName} (q${it.value})" }
+                    Text(
+                        "Queue jobs or pick an activity now; they start as soon as you arrive." +
+                            (if (stations.isNotEmpty()) "\nStations: $stations" else "") +
+                            (if (ahead.location.hasBank) "\nBank available" else ""),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    val pick = game.selectedActivityId?.let { GameData.activities[it]?.name }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "On arrival, calories go to: " + (GameRules.plan(ahead)?.activity?.name ?: pick ?: "your lowest skill (auto)"),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (game.selectedActivityId != null) TextButton(onClick = { vm.selectActivity(null) }) { Text("Use auto") }
                     }
                 }
             }
         }
+        if (ahead != null) activitySections(game, ahead, vm, sections, keyPrefix = "ahead_")
     }
 
     game.move?.let { move ->
@@ -400,6 +472,19 @@ private fun LazyListScope.worldTab(
     }
     status.error?.let { item(key = "error") { Text("Sync error: $it", color = MaterialTheme.colorScheme.error) } }
 
+    // ---- settings
+    section("settings", "Settings", sections, defaultOpen = false) {
+        item(key = "set_actions") {
+            Column {
+                Text("Show activities as", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(!game.actionButtons, { vm.setActionButtons(false) }, { Text("Lists") })
+                    FilterChip(game.actionButtons, { vm.setActionButtons(true) }, { Text("Buttons") })
+                }
+            }
+        }
+    }
+
     // ---- developer options (debug builds only)
     if (isDebug) {
         section("dev", "Developer options", sections, defaultOpen = false) {
@@ -431,7 +516,7 @@ private fun LazyListScope.worldTab(
 }
 
 @Composable
-private fun ActivityRow(game: GameState, a: com.fitquest.game.Activity, vm: MainViewModel) {
+internal fun ActivityRow(game: GameState, a: com.fitquest.game.Activity, vm: MainViewModel) {
     val blocker = GameRules.blocker(game, a)
     val selected = game.selectedActivityId == a.id
     val skill = GameRules.trainedSkill(game, a)
@@ -479,7 +564,7 @@ private fun ActivityRow(game: GameState, a: com.fitquest.game.Activity, vm: Main
 }
 
 @Composable
-private fun StyleChips(game: GameState, vm: MainViewModel) {
+internal fun StyleChips(game: GameState, vm: MainViewModel) {
     val ranged = GameRules.equippedGear(game, EquipSlot.WEAPON)?.ranged == true
     val current = GameRules.currentStyle(game)
     Column {
@@ -588,7 +673,7 @@ private fun StructureRow(game: GameState, st: com.fitquest.game.Structure, vm: M
 }
 
 @Composable
-private fun CombatSettings(game: GameState, vm: MainViewModel) {
+internal fun CombatSettings(game: GameState, vm: MainViewModel) {
     val ranged = GameRules.equippedGear(game, EquipSlot.WEAPON)?.ranged == true
     val stats = CombatMath.playerStats(game, if (ranged) CombatMath.bestAmmo(game.inventory) else null)
     Column {
@@ -899,7 +984,7 @@ private fun LazyListScope.itemsTab(game: GameState, vm: MainViewModel) {
 }
 
 @Composable
-private fun ItemRow(name: String, qty: Long?, price: String? = null, actions: @Composable () -> Unit) {
+internal fun ItemRow(name: String, qty: Long?, price: String? = null, actions: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(if (qty != null) "$name × ${"%,d".format(Locale.US, qty)}" else name)
@@ -912,11 +997,16 @@ private fun ItemRow(name: String, qty: Long?, price: String? = null, actions: @C
 // ============================================================================ Queue
 
 private fun LazyListScope.queueTab(game: GameState, vm: MainViewModel) {
-    val current = GameRules.plan(game)
+    // While travelling to a visited place, judge jobs by the destination (DESIGN.md 12.1).
+    val ahead = GameRules.planAheadState(game)
+    val judge = ahead ?: game
+    val current = GameRules.plan(judge)
+    val arrivingAt = game.travel?.let { GameData.locations[it.toId]?.name }
     item {
         Text(
             "Jobs ${game.queue.size}/${GameRules.queueSlots(game)}. Add jobs from the World tab. " +
-                "Jobs that can't run here are skipped until they can.",
+                "Jobs that can't run here are skipped until they can." +
+                (if (ahead != null) " Showing how they'll run when you reach $arrivingAt." else ""),
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -924,10 +1014,10 @@ private fun LazyListScope.queueTab(game: GameState, vm: MainViewModel) {
     itemsIndexed(game.queue) { i, job ->
         val a = GameData.activities[job.activityId]
         val running = current?.jobIndex == i
-        val blocker = a?.let { GameRules.blocker(game, it) }
+        val blocker = a?.let { GameRules.blocker(judge, it) }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text("${i + 1}. ${a?.name ?: job.activityId}" + if (running) "  (running)" else "")
+                Text("${i + 1}. ${a?.name ?: job.activityId}" + if (running) (if (ahead != null) "  (first on arrival)" else "  (running)") else "")
                 Text(
                     (job.target?.let { "${job.done} / $it" } ?: "${job.done} done · until it can't") +
                         (if (!running && blocker != null) " · skipped: $blocker" else ""),
@@ -1159,11 +1249,11 @@ private fun SetupCard(message: String, action: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(text, style = MaterialTheme.typography.titleSmall, modifier = modifier.padding(top = 8.dp))
 }
 
-private fun formatCoins(coins: Long): String = "%,d coins".format(Locale.US, coins)
+internal fun formatCoins(coins: Long): String = "%,d coins".format(Locale.US, coins)
 
 private fun timeLeft(expiresAt: Long): String {
     val mins = ((expiresAt - System.currentTimeMillis()) / 60_000).coerceAtLeast(0)
